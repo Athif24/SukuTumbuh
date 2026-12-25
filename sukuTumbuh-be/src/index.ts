@@ -1,14 +1,33 @@
 import { Hono } from 'hono';
 import { logger } from 'hono/logger';
 
-import { errorHandler } from './middleware/error-handler';
-import healthRoute from './routes/health';
+import { type AppDb, type AppEnv, type TokenVerifier, verifyFirebaseIdToken } from './middleware/auth.js';
+import { errorHandler } from './middleware/error-handler.js';
+import healthRoute from './routes/health.js';
+import meRoute from './routes/me.js';
 
-const app = new Hono();
+export interface AppDeps {
+  verifyToken?: TokenVerifier;
+  getDb?: () => Promise<AppDb>;
+}
 
-app.use('*', logger());
-app.onError(errorHandler);
+const defaultGetDb = async (): Promise<AppDb> => (await import('./db/index.js')).db;
 
-app.route('/', healthRoute);
+export function createApp(deps: AppDeps = {}) {
+  const app = new Hono<AppEnv>();
 
-export default app;
+  app.use('*', logger());
+  app.use('*', async (c, next) => {
+    c.set('verifyToken', deps.verifyToken ?? verifyFirebaseIdToken);
+    c.set('getDb', deps.getDb ?? defaultGetDb);
+    await next();
+  });
+  app.onError(errorHandler);
+
+  app.route('/', healthRoute);
+  app.route('/me', meRoute);
+
+  return app;
+}
+
+export default createApp();
