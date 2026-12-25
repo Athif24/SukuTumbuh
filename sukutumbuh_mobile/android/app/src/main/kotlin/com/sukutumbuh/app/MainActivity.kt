@@ -1,4 +1,4 @@
-package com.example.sukutumbuh_mobile
+package com.sukutumbuh.app
 
 import io.flutter.embedding.android.FlutterActivity
 
