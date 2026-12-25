@@ -1,0 +1,42 @@
+import 'package:dio/dio.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/network/dio_client.dart';
+import '../data/auth_gateway.dart';
+import '../data/auth_repository.dart';
+import '../../home/data/profile_api.dart';
+
+final authGatewayProvider = Provider<AuthGateway>(
+  (ref) => FirebaseAuthGateway(FirebaseAuth.instance),
+);
+
+final dioProvider = Provider<Dio>(
+  (ref) => DioClient.create(ref.read(authGatewayProvider)),
+);
+
+final profileApiProvider = Provider<ProfileApi>(
+  (ref) => ProfileApi(ref.read(dioProvider)),
+);
+
+final authRepositoryProvider = Provider<AuthRepository>(
+  (ref) => AuthRepository(
+    ref.read(authGatewayProvider),
+    ref.read(profileApiProvider),
+  ),
+);
+
+final authStateChangesProvider = StreamProvider<AppAuthUser?>(
+  (ref) => ref.watch(authGatewayProvider).authStateChanges(),
+);
+
+class BoolNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void set(bool value) => state = value;
+}
+
+/// Menahan redirect router sampai seluruh urutan Daftar selesai.
+final registrationInProgressProvider =
+    NotifierProvider<BoolNotifier, bool>(BoolNotifier.new);

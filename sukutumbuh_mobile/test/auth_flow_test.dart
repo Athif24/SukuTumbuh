@@ -1,0 +1,246 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:sukutumbuh_mobile/shared/widgets/app_button.dart';
+import 'package:sukutumbuh_mobile/shared/widgets/app_text_field.dart';
+
+import 'fakes.dart';
+import 'widget_test.dart';
+
+Finder field(String label) => find.descendant(
+      of: find.byWidgetPredicate(
+        (widget) => widget is AppTextField && widget.label == label,
+      ),
+      matching: find.byType(EditableText),
+    ).last;
+
+String location(WidgetTester tester) =>
+    (tester.widget<MaterialApp>(find.byType(MaterialApp)).routerConfig
+            as GoRouter)
+        .state
+        .matchedLocation;
+
+void main() {
+  late FakeAuthGateway auth;
+  late FakeProfileApi api;
+
+  setUp(() {
+    auth = FakeAuthGateway();
+    api = FakeProfileApi(auth);
+  });
+
+  tearDown(() async {
+    auth.dispose();
+    await Future<void>.delayed(Duration.zero);
+  });
+
+  group('Revisi 1 — alur Daftar tidak terikat widget & profil dimuat ulang',
+      () {
+    testWidgets('Urutan daftar selesai dan Beranda menampilkan nama terbaru',
+        (tester) async {
+      await tester.pumpWidget(buildTestApp(auth, api));
+      await settle(tester);
+      await tester.tap(find.text('Belum punya akun? Daftar'));
+      await settle(tester);
+
+      await tester.enterText(field('Nama'), 'Dewi');
+      await tester.enterText(field('Email'), 'dewi@example.com');
+      await tester.enterText(field('Sandi'), 'rahasia123');
+      await tester.enterText(field('Ulangi Sandi'), 'rahasia123');
+
+      // Menahan PATCH /me agar status "registering" benar-benar teruji:
+      // meski akun Firebase sudah dibuat dan auth state berubah, router
+      // tetap di /register sampai seluruh urutan + reload profil selesai.
+      api.patchNameGate = Completer<void>();
+      await tester.tap(find.widgetWithText(AppButton, 'Daftar'));
+      await settle(tester);
+
+      expect(location(tester), '/register');
+      expect(find.text('Buat Akun'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsWidgets);
+      expect(api.calls, ['GET /me', 'PATCH /me:Dewi']);
+
+      api.patchNameGate!.complete();
+      await settle(tester);
+
+      expect(location(tester), '/');
+      expect(find.text('Halo, Dewi!'), findsOneWidget);
+      expect(auth.calls, ['register']);
+      expect(auth.currentFakeUser!.calls, [
+        'updateDisplayName:Dewi',
+        'getIdToken(force)',
+      ]);
+      expect(api.calls, [
+        'GET /me',
+        'PATCH /me:Dewi',
+        'GET /me',
+      ]);
+    });
+  });
+
+  group('Revisi 2 — Hapus Akun tanpa GET /me setelah DELETE /me', () {
+    Future<void> openDeleteDialog(WidgetTester tester) async {
+      await tester.tap(find.widgetWithText(AppButton, 'Lihat Profil'));
+      await settle(tester);
+      await tester.tap(find.widgetWithText(AppButton, 'Hapus Akun'));
+      await settle(tester);
+      await tester.enterText(find.byType(TextFormField).last, 'rahasia123');
+      await tester.tap(find.widgetWithText(AppButton, 'Hapus Akun').last);
+      await settle(tester);
+    }
+
+    testWidgets('DELETE /me gagal dihapus dari Firebase -> pesan jelas, tanpa GET /me',
+        (tester) async {
+      await auth.signInAs('uid-1', name: 'Andi');
+      await tester.pumpWidget(buildTestApp(auth, api));
+      await settle(tester);
+
+      auth.currentFakeUser!
+        ..deleteShouldFail = true
+        ..deleteFailureCode = 'network-request-failed';
+      api.calls.clear();
+
+      await openDeleteDialog(tester);
+
+      expect(api.calls, ['DELETE /me']);
+      expect(
+        find.textContaining(
+          'Profil di server sudah dihapus, tetapi akun Firebase gagal dihapus',
+        ),
+        findsOneWidget,
+      );
+      expect(location(tester), '/profile');
+    });
+
+    testWidgets('requires-recent-login -> pesan jelas, tanpa GET /me',
+        (tester) async {
+      await auth.signInAs('uid-1', name: 'Andi');
+      await tester.pumpWidget(buildTestApp(auth, api));
+      await settle(tester);
+
+      auth.currentFakeUser!
+        ..deleteShouldFail = true
+        ..deleteFailureCode = 'requires-recent-login';
+      api.calls.clear();
+
+      await openDeleteDialog(tester);
+
+      expect(api.calls, ['DELETE /me']);
+      expect(
+        find.textContaining('sesi Anda terlalu lama'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('Hapus akun berhasil -> langsung ke /login tanpa GET /me',
+        (tester) async {
+      await auth.signInAs('uid-1', name: 'Andi');
+      await tester.pumpWidget(buildTestApp(auth, api));
+      await settle(tester);
+      api.calls.clear();
+      final user = auth.currentFakeUser!;
+
+      await openDeleteDialog(tester);
+
+      expect(api.calls, ['DELETE /me']);
+      expect(auth.calls, contains('reauthenticate'));
+      expect(user.calls, contains('delete'));
+      expect(location(tester), '/login');
+    });
+  });
+
+  group('Revisi 3 — profil dimuat ulang saat akun berganti', () {
+    testWidgets('Data pengguna lama tidak ditampilkan setelah ganti akun',
+        (tester) async {
+      await auth.signInAs('uid-1', name: 'Andi');
+      await tester.pumpWidget(buildTestApp(auth, api));
+      await settle(tester);
+      expect(find.text('Halo, Andi!'), findsOneWidget);
+
+      api.calls.clear();
+      await auth.signInAs('uid-2', name: 'Budi');
+
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(find.text('Halo, Andi!'), findsNothing);
+
+      await settle(tester);
+      expect(find.text('Halo, Budi!'), findsOneWidget);
+      expect(api.calls, ['GET /me']);
+    });
+  });
+
+  group('Validasi, error Indonesia, dan loading', () {
+    testWidgets('Validasi form Masuk menampilkan pesan Indonesia',
+        (tester) async {
+      await tester.pumpWidget(buildTestApp(auth, api));
+      await settle(tester);
+      await tester.tap(find.widgetWithText(AppButton, 'Masuk'));
+      await settle(tester);
+
+      expect(find.text('Email wajib diisi'), findsOneWidget);
+      expect(find.text('Sandi wajib diisi'), findsOneWidget);
+
+      await tester.enterText(field('Email'), 'bukan-email');
+      await tester.enterText(field('Sandi'), '123');
+      await tester.tap(find.widgetWithText(AppButton, 'Masuk'));
+      await settle(tester);
+
+      expect(find.text('Format email tidak valid'), findsOneWidget);
+      expect(find.text('Sandi wajib diisi'), findsNothing);
+    });
+
+    testWidgets('Error login ditampilkan dalam Bahasa Indonesia',
+        (tester) async {
+      auth.signInErrorCode = 'wrong-password';
+      await tester.pumpWidget(buildTestApp(auth, api));
+      await settle(tester);
+
+      await tester.enterText(field('Email'), 'andi@example.com');
+      await tester.enterText(field('Sandi'), 'salah123');
+      await tester.tap(find.widgetWithText(AppButton, 'Masuk'));
+      await settle(tester);
+
+      expect(find.text('Email atau sandi salah'), findsOneWidget);
+      expect(location(tester), '/login');
+    });
+
+    testWidgets('Lupa Sandi memakai pesan netral walau email tidak terdaftar',
+        (tester) async {
+      auth.sendResetErrorCode = 'user-not-found';
+      await tester.pumpWidget(buildTestApp(auth, api));
+      await settle(tester);
+      await tester.tap(find.text('Lupa sandi?'));
+      await settle(tester);
+
+      await tester.enterText(field('Email'), 'tidakada@example.com');
+      await tester.tap(find.widgetWithText(AppButton, 'Kirim Tautan Reset'));
+      await settle(tester);
+
+      expect(
+        find.text('Jika email terdaftar, tautan reset akan dikirim'),
+        findsOneWidget,
+      );
+      expect(auth.calls, contains('sendPasswordResetEmail'));
+    });
+
+    testWidgets('Ubah nama di Profil memperbarui DB dan klaim Firebase',
+        (tester) async {
+      await auth.signInAs('uid-1', name: 'Andi');
+      await tester.pumpWidget(buildTestApp(auth, api));
+      await settle(tester);
+      await tester.tap(find.widgetWithText(AppButton, 'Lihat Profil'));
+      await settle(tester);
+
+      await tester.enterText(field('Nama'), 'Andi Baru');
+      await tester.tap(find.widgetWithText(AppButton, 'Simpan Nama'));
+      await settle(tester);
+
+      expect(api.calls, contains('PATCH /me:Andi Baru'));
+      expect(auth.currentFakeUser!.calls, contains('updateDisplayName:Andi Baru'));
+      expect(auth.currentFakeUser!.calls, contains('getIdToken(force)'));
+      expect(find.text('Nama berhasil diperbarui'), findsOneWidget);
+    });
+  });
+}

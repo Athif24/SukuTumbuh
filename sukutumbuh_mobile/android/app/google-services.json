@@ -7,6 +7,25 @@
   "client": [
     {
       "client_info": {
+        "mobilesdk_app_id": "1:21071133184:android:833843a862ea698588b6e5",
+        "android_client_info": {
+          "package_name": "com.athif24.sukutumbuh"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDxxQ8yf8lc3Dp-XLUPQ4YO3s3zQjeOi-U"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
         "mobilesdk_app_id": "1:21071133184:android:2c640a35dbda7cb688b6e5",
         "android_client_info": {
           "package_name": "com.sukutumbuh.app"
