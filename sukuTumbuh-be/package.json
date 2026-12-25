@@ -1,0 +1,27 @@
+{
+  "name": "sukutumbuh-be",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/dev.ts",
+    "typecheck": "tsc --noEmit",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "db:push": "drizzle-kit push"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.2.0",
+    "@neondatabase/serverless": "^1.2.2",
+    "dotenv": "^17.4.2",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^4.13",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "drizzle-kit": "^0.31.11",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3"
+  }
+}
