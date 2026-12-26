@@ -285,9 +285,15 @@ void main() {
     goOnline();
     await settle(tester);
 
-    expect(find.text('Gagal: Conflict'), findsWidgets);
     expect(find.text('1 catatan gagal belum dihitung ke saldo. Perbaiki atau hapus di Riwayat.'),
         findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Gagal: Conflict'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await settle(tester);
+    expect(find.text('Gagal: Conflict'), findsWidgets);
     final failed = (await store.readQueue('uid-1')).single;
     expect(failed.id, conflictId);
     expect(failed.failureKind?.name, 'conflict');

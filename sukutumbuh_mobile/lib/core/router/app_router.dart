@@ -7,7 +7,11 @@ import '../../features/auth/screens/login_screen.dart';
 import '../../features/auth/screens/register_screen.dart';
 import '../../features/home/screens/home_screen.dart';
 import '../../features/profile/screens/profile_screen.dart';
+import '../../features/savings/providers/savings_providers.dart';
+import '../../features/savings/screens/savings_entry_form_screen.dart';
 import '../../features/savings/screens/savings_screen.dart';
+import '../../features/savings/screens/savings_target_detail_screen.dart';
+import '../../features/savings/screens/savings_target_form_screen.dart';
 import '../../features/shell/screens/main_shell_screen.dart';
 import '../../features/statistics/screens/statistics_screen.dart';
 import '../../features/transactions/models/transaction.dart';
@@ -114,6 +118,29 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           final tx = state.extra as TransactionItem?;
           return TransactionFormScreen(initialTransaction: tx);
         },
+      ),
+      GoRoute(
+        path: '/savings/targets/new',
+        builder: (context, state) => const SavingsTargetFormScreen(),
+      ),
+      GoRoute(
+        path: '/savings/targets/edit',
+        builder: (context, state) {
+          final target = state.extra as SavingsTargetView?;
+          return SavingsTargetFormScreen(initialTarget: target);
+        },
+      ),
+      GoRoute(
+        path: '/savings/targets/detail',
+        builder: (context, state) => SavingsTargetDetailScreen(
+          targetId: state.extra as String,
+        ),
+      ),
+      GoRoute(
+        path: '/savings/entries/new',
+        builder: (context, state) => SavingsEntryFormScreen(
+          args: state.extra as SavingsEntryFormArgs,
+        ),
       ),
     ],
   );

@@ -26,8 +26,8 @@ double savingsProgress(int savedAmount, int targetAmount) {
 int savingsRemaining(int savedAmount, int targetAmount) =>
     targetAmount - savedAmount;
 
-String? validateSavingsTargetName(String raw) {
-  final name = raw.trim();
+String? validateSavingsTargetName(String? raw) {
+  final name = (raw ?? '').trim();
   if (name.isEmpty) return 'Nama target wajib diisi';
   if (name.length > 50) return 'Nama target maksimal 50 karakter';
   return null;
@@ -42,8 +42,8 @@ int? parseSavingsAmount(String raw) {
   return value;
 }
 
-String? validateSavingsNote(String raw) {
-  final note = raw.trim();
+String? validateSavingsNote(String? raw) {
+  final note = (raw ?? '').trim();
   if (note.length > 100) return 'Keterangan maksimal 100 karakter';
   return null;
 }

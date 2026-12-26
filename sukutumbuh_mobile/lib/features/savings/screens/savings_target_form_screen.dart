@@ -1,0 +1,187 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../../shared/widgets/app_button.dart';
+import '../../../shared/widgets/app_card.dart';
+import '../../../shared/widgets/app_text_field.dart';
+import '../../auth/screens/login_screen.dart';
+import '../../transactions/models/queued_transaction.dart';
+import '../../transactions/utils/rupiah_input_formatter.dart';
+import '../providers/savings_providers.dart';
+import '../utils/savings_format.dart';
+
+class SavingsTargetFormScreen extends ConsumerStatefulWidget {
+  const SavingsTargetFormScreen({super.key, this.initialTarget});
+
+  final SavingsTargetView? initialTarget;
+
+  bool get isEdit => initialTarget != null;
+
+  bool get canEdit => isEdit &&
+      initialTarget!.isQueuedTarget &&
+      initialTarget!.queueStatus != QueueStatus.sending &&
+      initialTarget!.queueStatus != QueueStatus.failed;
+
+  @override
+  ConsumerState<SavingsTargetFormScreen> createState() =>
+      _SavingsTargetFormScreenState();
+}
+
+class _SavingsTargetFormScreenState
+    extends ConsumerState<SavingsTargetFormScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _nameController = TextEditingController();
+  final _amountController = TextEditingController();
+  bool _submitting = false;
+  String? _errorMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialTarget;
+    if (initial != null) {
+      _nameController.text = initial.name;
+      _amountController.text = _formatInitialAmount(initial.targetAmount);
+    }
+  }
+
+  String _formatInitialAmount(int amount) {
+    final digits = amount.toString();
+    final buffer = StringBuffer();
+    for (int i = 0; i < digits.length; i++) {
+      if (i > 0 && (digits.length - i) % 3 == 0) buffer.write('.');
+      buffer.write(digits[i]);
+    }
+    return buffer.toString();
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _amountController.dispose();
+    super.dispose();
+  }
+
+  String? _validateAmount(String? raw) {
+    final amount = parseSavingsAmount(raw ?? '');
+    if (amount == null) return 'Nominal target wajib diisi dan maksimal Rp1.000.000.000.000';
+    return null;
+  }
+
+  Future<void> _submit() async {
+    if (_submitting || (widget.isEdit && !widget.canEdit)) return;
+    if (!_formKey.currentState!.validate()) return;
+    final name = _nameController.text.trim();
+    final amount = parseSavingsAmount(_amountController.text);
+    if (amount == null) return;
+
+    setState(() {
+      _submitting = true;
+      _errorMessage = null;
+    });
+    try {
+      final controller = ref.read(savingsQueueControllerProvider.notifier);
+      if (widget.isEdit) {
+        await controller.updateQueuedTarget(
+          widget.initialTarget!.id,
+          name: name,
+          targetAmount: amount,
+        );
+      } else {
+        await controller.createTarget(name: name, targetAmount: amount);
+      }
+      if (!mounted) return;
+      context.pop(true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _errorMessage = savingsErrorMessage(error));
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.canEdit || !widget.isEdit;
+    final title = widget.isEdit ? 'Ubah Target' : 'Buat Target Baru';
+
+    return Scaffold(
+      appBar: AppBar(title: Text(title)),
+      body: SafeArea(
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: Form(
+                key: _formKey,
+                child: AppCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        title,
+                        style: Theme.of(context).textTheme.headlineLarge,
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 16),
+                      if (widget.isEdit && !enabled) ...[
+                        const ErrorBanner(
+                          message: 'Target yang sudah tersimpan di server '
+                              'tidak dapat diubah.',
+                        ),
+                        const SizedBox(height: 16),
+                      ],
+                      if (_errorMessage != null) ...[
+                        ErrorBanner(message: _errorMessage!),
+                        const SizedBox(height: 16),
+                      ],
+                      AppTextField(
+                        controller: _nameController,
+                        label: 'Nama target',
+                        hint: 'Contoh: Liburan',
+                        enabled: enabled,
+                        prefixIcon: Icons.flag_outlined,
+                        maxLength: 50,
+                        validator: validateSavingsTargetName,
+                      ),
+                      const SizedBox(height: 16),
+                      AppTextField(
+                        controller: _amountController,
+                        label: 'Nominal target (Rp)',
+                        hint: 'Contoh: 1.000.000',
+                        enabled: enabled,
+                        keyboardType: TextInputType.number,
+                        prefixIcon: Icons.payments_outlined,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                          RupiahInputFormatter(),
+                        ],
+                        validator: _validateAmount,
+                      ),
+                      const SizedBox(height: 24),
+                      if (enabled)
+                        AppButton(
+                          label: widget.isEdit ? 'Simpan perubahan' : 'Buat target',
+                          isLoading: _submitting,
+                          onPressed: _submitting ? null : _submit,
+                        ),
+                      const SizedBox(height: 12),
+                      OutlinedButton(
+                        onPressed: _submitting ? null : () => context.pop(false),
+                        child: const Text('Batal'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

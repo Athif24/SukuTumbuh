@@ -1,0 +1,117 @@
+import 'package:flutter/material.dart';
+
+import '../../../core/theme/app_colors.dart';
+import '../../../shared/widgets/app_card.dart';
+import '../../transactions/models/queued_transaction.dart';
+import '../providers/savings_providers.dart';
+import '../utils/savings_format.dart';
+
+class SavingsTargetCard extends StatelessWidget {
+  const SavingsTargetCard({
+    super.key,
+    required this.target,
+    this.onTap,
+  });
+
+  final SavingsTargetView target;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final percent = savingsPercent(target.savedAmount, target.targetAmount);
+    final progress = savingsProgress(target.savedAmount, target.targetAmount);
+    final badgeColor = target.queueStatus == QueueStatus.failed
+        ? AppColors.error
+        : AppColors.gold;
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppDecorations.radius),
+      child: AppCard(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    target.name,
+                    style: Theme.of(context).textTheme.titleLarge,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '$percent%',
+                  style: const TextStyle(
+                    fontFamily: AppFonts.title,
+                    fontSize: 11,
+                    color: AppColors.primary,
+                    height: 1.6,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(2),
+              child: Container(
+                height: 12,
+                decoration: BoxDecoration(
+                  color: AppColors.goldLight,
+                  border: Border.all(
+                    color: AppColors.border,
+                    width: AppDecorations.borderWidth,
+                  ),
+                ),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: FractionallySizedBox(
+                    widthFactor: progress,
+                    child: Container(color: AppColors.primary),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              '${formatRupiah(target.savedAmount)} dari '
+              '${formatRupiah(target.targetAmount)}',
+              style: const TextStyle(
+                color: AppColors.border,
+                fontWeight: FontWeight.w600,
+                fontSize: 12,
+              ),
+            ),
+            if (target.statusBadge != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                target.statusBadge!,
+                style: TextStyle(
+                  color: badgeColor,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 11,
+                ),
+              ),
+              if (target.queueStatus == QueueStatus.failed &&
+                  target.failureReason != null &&
+                  target.failureReason!.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(
+                    target.failureReason!,
+                    style: const TextStyle(
+                      color: AppColors.error,
+                      fontSize: 11,
+                    ),
+                  ),
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

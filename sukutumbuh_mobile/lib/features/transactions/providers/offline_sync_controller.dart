@@ -21,6 +21,7 @@ import 'transactions_providers.dart';
 class OfflineSyncController extends Notifier<void> {
   Object? _runToken;
   bool _resyncRequested = false;
+  bool _pendingForceRefresh = false;
   int _generation = 0;
   String? _activeUid;
   bool _staleResetDone = false;
@@ -66,6 +67,7 @@ class OfflineSyncController extends Notifier<void> {
     _generation++;
     _activeUid = null;
     _resyncRequested = false;
+    _pendingForceRefresh = false;
     _runToken = null;
   }
 
@@ -80,7 +82,10 @@ class OfflineSyncController extends Notifier<void> {
       _generation++;
       _staleResetDone = false;
     }
-    if (forceRefresh) _resyncRequested = true;
+    if (forceRefresh) {
+      _resyncRequested = true;
+      _pendingForceRefresh = true;
+    }
     if (_runToken != null) {
       _resyncRequested = true;
       return;
@@ -92,13 +97,16 @@ class OfflineSyncController extends Notifier<void> {
     try {
       do {
         _resyncRequested = false;
-        await _runOnce(uid, generation, forceRefresh: forceRefresh);
+        final runForce = forceRefresh || _pendingForceRefresh;
+        _pendingForceRefresh = false;
+        await _runOnce(uid, generation, forceRefresh: runForce);
         forceRefresh = false;
       } while (_resyncRequested && _isCurrent(uid, generation));
     } finally {
       if (identical(_runToken, token)) {
         _runToken = null;
         _resyncRequested = false;
+        _pendingForceRefresh = false;
       }
     }
   }

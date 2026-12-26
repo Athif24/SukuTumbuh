@@ -118,6 +118,35 @@ TransactionSummary effectiveSummary(
   );
 }
 
+/// `savedAmount` sementara satu target: nilai server + overlay entri di antrean
+/// yang belum terkonfirmasi (tidak menghitung `failed`, `pending_delete`, dan
+/// `serverConfirmed`).
+int effectiveSavedAmount(
+  int serverSavedAmount,
+  String targetId,
+  List<SavingsQueueItem> savingsQueue,
+) {
+  var saved = serverSavedAmount;
+  for (final item in savingsQueue) {
+    if (item.targetId != targetId ||
+        !countsTowardBalance(item.status) ||
+        item.serverConfirmed) {
+      continue;
+    }
+    final isDeposit = item.type == 'deposit';
+    switch (item.operation) {
+      case SavingsOperation.createEntry:
+        saved += isDeposit ? item.amount : -item.amount;
+      case SavingsOperation.deleteEntry:
+        saved += isDeposit ? -item.amount : item.amount;
+      case SavingsOperation.createTarget:
+      case SavingsOperation.deleteTarget:
+        break;
+    }
+  }
+  return saved;
+}
+
 List<TransactionItem> mergeTransactionItems(
   List<TransactionItem> serverItems,
   List<QueuedTransaction> queue, {

@@ -145,6 +145,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               amountColor: Colors.white,
             ),
             const SizedBox(height: 12),
+            InkWell(
+              onTap: () => StatefulNavigationShell.of(context).goBranch(4),
+              borderRadius: BorderRadius.circular(AppDecorations.radius),
+              child: _SummaryCard(
+                label: 'Tabungan (terpisah)',
+                amount: summaryState.value?.totalSavings,
+                backgroundColor: AppColors.goldLight,
+                labelColor: AppColors.border,
+                amountColor: AppColors.primary,
+              ),
+            ),
+            const SizedBox(height: 12),
             Row(
               children: [
                 Expanded(
