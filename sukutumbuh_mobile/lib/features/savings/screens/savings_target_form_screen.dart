@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/offline/offline_providers.dart';
 import '../../../shared/widgets/app_button.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_text_field.dart';
@@ -12,6 +13,9 @@ import '../../transactions/utils/rupiah_input_formatter.dart';
 import '../providers/savings_providers.dart';
 import '../utils/savings_format.dart';
 
+const String _kOfflineEditMessage =
+    'Ubah target memerlukan koneksi internet.';
+
 class SavingsTargetFormScreen extends ConsumerStatefulWidget {
   const SavingsTargetFormScreen({super.key, this.initialTarget});
 
@@ -19,10 +23,14 @@ class SavingsTargetFormScreen extends ConsumerStatefulWidget {
 
   bool get isEdit => initialTarget != null;
 
-  bool get canEdit => isEdit &&
-      initialTarget!.isQueuedTarget &&
-      initialTarget!.queueStatus != QueueStatus.sending &&
-      initialTarget!.queueStatus != QueueStatus.failed;
+  bool get canEdit {
+    if (!isEdit) return true;
+    final target = initialTarget!;
+    if (!target.isQueuedTarget) return true;
+    return target.queueStatus != QueueStatus.sending &&
+        target.queueStatus != QueueStatus.failed &&
+        target.queueStatus != QueueStatus.pendingDelete;
+  }
 
   @override
   ConsumerState<SavingsTargetFormScreen> createState() =>
@@ -83,9 +91,22 @@ class _SavingsTargetFormScreenState
     });
     try {
       final controller = ref.read(savingsQueueControllerProvider.notifier);
-      if (widget.isEdit) {
+      final initial = widget.initialTarget;
+      if (initial != null && !initial.isQueuedTarget) {
+        // Target server: PATCH langsung (tidak diantrekan), wajib online.
+        if (!await ref.read(connectivityGatewayProvider).isConnected()) {
+          if (!mounted) return;
+          setState(() => _errorMessage = _kOfflineEditMessage);
+          return;
+        }
+        await controller.updateTarget(
+          initial.id,
+          name: name,
+          targetAmount: amount,
+        );
+      } else if (initial != null) {
         await controller.updateQueuedTarget(
-          widget.initialTarget!.id,
+          initial.id,
           name: name,
           targetAmount: amount,
         );
@@ -104,8 +125,11 @@ class _SavingsTargetFormScreenState
 
   @override
   Widget build(BuildContext context) {
-    final enabled = widget.canEdit || !widget.isEdit;
+    final enabled = widget.canEdit;
     final title = widget.isEdit ? 'Ubah Target' : 'Buat Target Baru';
+    final serverTargetOffline = widget.isEdit &&
+        !widget.initialTarget!.isQueuedTarget &&
+        ref.watch(offlineStatusProvider).isOffline;
 
     return Scaffold(
       appBar: AppBar(title: Text(title)),
@@ -128,9 +152,13 @@ class _SavingsTargetFormScreenState
                         textAlign: TextAlign.center,
                       ),
                       const SizedBox(height: 16),
+                      if (serverTargetOffline && _errorMessage == null) ...[
+                        const ErrorBanner(message: _kOfflineEditMessage),
+                        const SizedBox(height: 16),
+                      ],
                       if (widget.isEdit && !enabled) ...[
                         const ErrorBanner(
-                          message: 'Target yang sudah tersimpan di server '
+                          message: 'Target yang sedang dikirim atau Gagal '
                               'tidak dapat diubah.',
                         ),
                         const SizedBox(height: 16),

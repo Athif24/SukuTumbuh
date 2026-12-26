@@ -209,9 +209,10 @@ class _SavingsTargetDetailScreenState
         const SavingsEntriesState();
     final notice = ref.watch(savingsSyncNoticeProvider);
     final canEditTarget = target != null &&
-        target.isQueuedTarget &&
-        target.queueStatus != QueueStatus.sending &&
-        target.queueStatus != QueueStatus.failed;
+        (!target.isQueuedTarget ||
+            (target.queueStatus != QueueStatus.sending &&
+                target.queueStatus != QueueStatus.failed &&
+                target.queueStatus != QueueStatus.pendingDelete));
 
     return Scaffold(
       appBar: AppBar(

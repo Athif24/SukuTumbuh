@@ -97,8 +97,8 @@ class SavingsQueueController extends Notifier<void> {
     return id;
   }
 
-  /// Ubah nama/nominal target yang MASIH di antrean. Target yang sudah ada di
-  /// server tidak bisa diubah lewat jalur ini.
+  /// Ubah nama/nominal target yang MASIH di antrean. Untuk target yang sudah
+  /// ada di server, pakai [updateTarget] (PATCH langsung, tidak diantrekan).
   Future<void> updateQueuedTarget(
     String id, {
     required String name,
@@ -128,6 +128,30 @@ class SavingsQueueController extends Notifier<void> {
     if (!changed) throw const QueueBusyFailure();
     _bumpQueue();
     _triggerSync();
+  }
+
+  /// Ubah nama/nominal target yang SUDAH ada di server: langsung PATCH ke API
+  /// (wajib online, tidak diantrekan), lalu paksa refresh cache snapshot.
+  Future<void> updateTarget(
+    String id, {
+    required String name,
+    required int targetAmount,
+  }) async {
+    final uid = _uid;
+    if (uid == null) throw const BackendFailure(401);
+    final item = await ref.read(offlineStoreProvider).getQueuedSavings(uid, id);
+    if (item != null &&
+        !item.isPendingDelete &&
+        item.operation == SavingsOperation.createTarget) {
+      throw const QueueBusyFailure();
+    }
+    await ref.read(savingsApiProvider).updateTarget(
+          id,
+          name: name.trim(),
+          targetAmount: targetAmount,
+        );
+    _bumpQueue();
+    _triggerSync(forceRefresh: true);
   }
 
   /// Hapus target:

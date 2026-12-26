@@ -828,5 +828,51 @@ void main() {
         isEmpty,
       );
     });
+
+    test('Ubah target server online → PATCH langsung & refresh cache, '
+        'tidak diantrekan; error dilempar', () async {
+      await signIn();
+      final serverTarget = await h.api.createTarget(
+        name: 'Lama',
+        targetAmount: 100000,
+      );
+      final view = h.container.read(savingsViewControllerProvider.notifier);
+      await view.load(force: true);
+      await h.flush();
+      expect(
+        h.container.read(savingsViewControllerProvider).targets.single.name,
+        'Lama',
+      );
+
+      h.api.calls.clear();
+      await h.container
+          .read(savingsQueueControllerProvider.notifier)
+          .updateTarget(serverTarget.id, name: 'Baru', targetAmount: 250000);
+      await h.flush();
+      expect(h.api.calls, contains('PATCH /savings/targets/${serverTarget.id}'));
+      expect(h.api.targetsOf(uidA).single.name, 'Baru');
+      expect(h.api.targetsOf(uidA).single.targetAmount, 250000);
+      expect(await h.store.readSavingsQueue(uidA), isEmpty);
+      final cached = h.container
+          .read(savingsViewControllerProvider)
+          .targets
+          .single;
+      expect(cached.name, 'Baru');
+      expect(cached.targetAmount, 250000);
+      expect((await h.store.readSnapshot(uidA))!.savingsTargets!.single.name,
+          'Baru');
+
+      h.api.failureFor = (call, _) => call == 'PATCH /savings/targets'
+          ? const BackendFailure(404)
+          : null;
+      await expectLater(
+        () => h.container
+            .read(savingsQueueControllerProvider.notifier)
+            .updateTarget(serverTarget.id, name: 'Gagal', targetAmount: 1),
+        throwsA(isA<BackendFailure>().having((e) => e.statusCode, 'status', 404)),
+      );
+      expect(await h.store.readSavingsQueue(uidA), isEmpty);
+      expect(h.api.targetsOf(uidA).single.name, 'Baru');
+    });
   });
 }

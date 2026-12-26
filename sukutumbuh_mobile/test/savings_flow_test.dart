@@ -339,4 +339,109 @@ void main() {
     await settleRoute(tester);
     expect(find.text('Target tidak ditemukan'), findsOneWidget);
   });
+
+  testWidgets('Online: ubah nama/nominal target server lewat PATCH & refresh '
+      'cache', (tester) async {
+    txApi.seed('uid-1', [income(1000000)]);
+    savingsApi.seedTarget('uid-1', target('t-1', 'Liburan', 1000000));
+    savingsApi.seedEntry(
+      'uid-1',
+      entry('e-1', 't-1', SavingsEntryType.deposit, 300000),
+    );
+    await auth.signInAs('uid-1', name: 'Andi');
+    await pumpApp(tester);
+
+    await openTab(tester, 'Nabung');
+    await tester.tap(find.text('Liburan').first);
+    await settleRoute(tester);
+    await tester.tap(find.text('Ubah target'));
+    await settleRoute(tester);
+
+    expect(find.text('Ubah Target'), findsWidgets);
+    await tester.enterText(field('Nama target'), 'Liburan Jepang');
+    await tester.enterText(field('Nominal target (Rp)'), '2000000');
+    await tester.tap(find.widgetWithText(AppButton, 'Simpan perubahan'));
+    await settleRoute(tester);
+
+    expect(savingsApi.targetsOf('uid-1').single.name, 'Liburan Jepang');
+    expect(savingsApi.targetsOf('uid-1').single.targetAmount, 2000000);
+    expect(find.text('Liburan Jepang'), findsWidgets);
+    expect(find.textContaining('dari Rp2.000.000'), findsOneWidget);
+    expect(find.text('Kurang Rp1.700.000 lagi'), findsOneWidget);
+    expect(await store.readSavingsQueue('uid-1'), isEmpty);
+
+    await popRoute(tester);
+    expect(find.text('Liburan Jepang'), findsOneWidget);
+    expect(find.textContaining('15%'), findsOneWidget);
+  });
+
+  testWidgets('Offline: ubah target server meminta koneksi internet',
+      (tester) async {
+    txApi.seed('uid-1', [income(1000000)]);
+    savingsApi.seedTarget('uid-1', target('t-1', 'Liburan', 1000000));
+    await auth.signInAs('uid-1', name: 'Andi');
+    await pumpApp(tester);
+
+    await openTab(tester, 'Nabung');
+    await tester.tap(find.text('Liburan').first);
+    await settleRoute(tester);
+    await tester.tap(find.text('Ubah target'));
+    await settleRoute(tester);
+
+    goOffline();
+    await settle(tester);
+    expect(
+      find.text('Ubah target memerlukan koneksi internet.'),
+      findsOneWidget,
+    );
+
+    await tester.enterText(field('Nama target'), 'Liburan Jepang');
+    await tester.enterText(field('Nominal target (Rp)'), '2000000');
+    await tester.tap(find.widgetWithText(AppButton, 'Simpan perubahan'));
+    await settle(tester);
+
+    expect(
+      find.text('Ubah target memerlukan koneksi internet.'),
+      findsOneWidget,
+    );
+    expect(savingsApi.targetsOf('uid-1').single.name, 'Liburan');
+    expect(savingsApi.targetsOf('uid-1').single.targetAmount, 1000000);
+    expect(await store.readSavingsQueue('uid-1'), isEmpty);
+    expect(savingsApi.calls.where((c) => c.startsWith('PATCH')), isEmpty);
+  });
+
+  testWidgets('Target di antrean tetap diubah lewat antrean (tanpa PATCH)',
+      (tester) async {
+    txApi.seed('uid-1', [income(1000000)]);
+    await auth.signInAs('uid-1', name: 'Andi');
+    await pumpApp(tester);
+    await openTab(tester, 'Nabung');
+
+    goOffline();
+    await settle(tester);
+    await createTargetViaUi(tester, 'Laptop', '2000000');
+
+    await tester.tap(find.text('Laptop').first);
+    await settleRoute(tester);
+    await tester.tap(find.text('Ubah target'));
+    await settleRoute(tester);
+    await tester.enterText(field('Nama target'), 'Laptop Baru');
+    await tester.enterText(field('Nominal target (Rp)'), '3000000');
+    await tester.tap(find.widgetWithText(AppButton, 'Simpan perubahan'));
+    await settleRoute(tester);
+
+    expect(find.text('Laptop Baru'), findsWidgets);
+    expect(find.textContaining('dari Rp3.000.000'), findsOneWidget);
+    final queue = await store.readSavingsQueue('uid-1');
+    expect(queue, hasLength(1));
+    expect(queue.single.name, 'Laptop Baru');
+    expect(queue.single.targetAmount, 3000000);
+    expect(savingsApi.calls.where((c) => c.startsWith('PATCH')), isEmpty);
+
+    goOnline();
+    await settle(tester);
+    expect(await store.readSavingsQueue('uid-1'), isEmpty);
+    expect(savingsApi.targetsOf('uid-1').single.name, 'Laptop Baru');
+    expect(savingsApi.targetsOf('uid-1').single.targetAmount, 3000000);
+  });
 }
