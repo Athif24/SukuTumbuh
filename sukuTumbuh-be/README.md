@@ -37,7 +37,7 @@ Semua endpoint `/me` dan `/transactions` memerlukan header `Authorization: Beare
 ### Transaksi
 Setiap transaksi hanya milik user yang terautentikasi; data user lain atau id yang tidak ada → `404`, input tidak valid → `400`.
 
-- `POST /transactions` → membuat transaksi (`201`), otomatis membuat baris `users` bila belum ada. Body: `{ type: "income"|"expense", amount: number bulat > 0 s.d. 1000000000000, description: string 1–100 setelah trim, date: "YYYY-MM-DD" }`
+- `POST /transactions` → membuat transaksi, otomatis membuat baris `users` bila belum ada. Body: `{ id?: UUID, type: "income"|"expense", amount: number bulat > 0 s.d. 1000000000000, description: string 1–100 setelah trim, date: "YYYY-MM-DD" }`. Field `id` opsional (UUID buatan client) membuat endpoint aman dikirim ulang untuk antrean offline: `id` baru → `201`; `id` sudah ada milik user yang sama → `200` dengan data tersimpan (body diabaikan, tidak menimpa); `id` milik user lain → `409 { "error": "Conflict" }` tanpa membocorkan data. Tanpa `id` → `201` dengan UUID otomatis seperti sebelumnya. Idempotensi memakai `INSERT ... ON CONFLICT (id) DO NOTHING RETURNING` lalu `SELECT`, sehingga aman untuk request bersamaan; tidak memerlukan migrasi karena `transactions.id` sudah `uuid PRIMARY KEY`.
 - `GET /transactions?type=&limit=&cursor=` → `{ items, nextCursor }`, urut `date DESC, created_at DESC, id DESC`; `limit` 1–100 (default 20), `type` opsional (`income`/`expense`), `cursor` Base64URL dari `nextCursor` halaman sebelumnya (`null` jika sudah habis)
 - `GET /transactions/summary` → `{ totalIncome, totalExpense, balance }` (angka rupiah, `0` bila kosong)
 - `PATCH /transactions/:id` → ubah sebagian/seluruh field yang valid, mengembalikan transaksi terbaru

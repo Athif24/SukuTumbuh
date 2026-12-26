@@ -435,3 +435,179 @@ describe('transactions — cascade DELETE /me', () => {
     await client.close();
   });
 });
+
+describe('transactions — idempotensi POST (id dari client)', () => {
+  const IDEMPOTENCY_ID = '11111111-1111-4111-8111-111111111111';
+
+  function createConcurrentApp(db: AppDb) {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let getDbCalls = 0;
+
+    const app = createApp({
+      verifyToken: async (token) => {
+        const claims = CLAIMS[token];
+        if (!claims) throw new AuthError();
+        return claims;
+      },
+      getDb: async () => {
+        getDbCalls++;
+        if (getDbCalls === 2) release();
+        await gate;
+        return db;
+      },
+    });
+    return app;
+  }
+
+  it('id baru -> 201, tersimpan dengan id kiriman dan users otomatis', async () => {
+    const { db, client } = await createTestDb();
+    const app = createTestApp(db);
+
+    const res = await post(app, TOKEN_A, { ...SAMPLE, id: IDEMPOTENCY_ID });
+    assert.equal(res.status, 201);
+    const created = await asJson<TransactionDto>(res);
+    assert.equal(created.id, IDEMPOTENCY_ID);
+    assert.equal(created.amount, SAMPLE.amount);
+    assert.equal(created.description, SAMPLE.description);
+    assert.equal(created.date, SAMPLE.date);
+    assert.equal(await countTransactions(client, 'user-a'), 1);
+
+    await client.close();
+  });
+
+  it('replay id sama oleh user sama -> 200 data tersimpan, tidak menimpa', async () => {
+    const { db, client } = await createTestDb();
+    const app = createTestApp(db);
+
+    const firstRes = await post(app, TOKEN_A, { ...SAMPLE, id: IDEMPOTENCY_ID });
+    assert.equal(firstRes.status, 201);
+    const first = await asJson<TransactionDto>(firstRes);
+
+    const replayRes = await post(app, TOKEN_A, {
+      id: IDEMPOTENCY_ID,
+      type: 'expense',
+      amount: 999,
+      description: 'Body baru diabaikan',
+      date: '2026-12-26',
+    });
+    assert.equal(replayRes.status, 200);
+    assert.deepEqual(await asJson<TransactionDto>(replayRes), first);
+    assert.equal(await countTransactions(client, 'user-a'), 1);
+
+    const list = await asJson<ListResponse>(
+      await app.request('/transactions', { headers: headers(TOKEN_A) }),
+    );
+    assert.deepEqual(list.items, [first]);
+
+    await client.close();
+  });
+
+  it('id milik user lain -> 409 tanpa membocorkan data', async () => {
+    const { db, client } = await createTestDb();
+    const app = createTestApp(db);
+
+    const firstRes = await post(app, TOKEN_A, { ...SAMPLE, id: IDEMPOTENCY_ID });
+    assert.equal(firstRes.status, 201);
+    const first = await asJson<TransactionDto>(firstRes);
+
+    const conflictRes = await post(app, TOKEN_B, {
+      ...SAMPLE,
+      id: IDEMPOTENCY_ID,
+      amount: 777000,
+      description: 'Rahasia user B',
+    });
+    assert.equal(conflictRes.status, 409);
+    assert.deepEqual(await asJson<Record<string, unknown>>(conflictRes), {
+      error: 'Conflict',
+    });
+    assert.equal(await countTransactions(client, 'user-a'), 1);
+    assert.equal(await countTransactions(client, 'user-b'), 0);
+
+    const listA = await asJson<ListResponse>(
+      await app.request('/transactions', { headers: headers(TOKEN_A) }),
+    );
+    assert.deepEqual(listA.items, [first]);
+
+    await client.close();
+  });
+
+  it('tanpa id -> 201 UUID otomatis (perilaku lama tetap jalan)', async () => {
+    const { db, client } = await createTestDb();
+    const app = createTestApp(db);
+
+    const res = await post(app, TOKEN_A, SAMPLE);
+    assert.equal(res.status, 201);
+    const created = await asJson<TransactionDto>(res);
+    assert.match(created.id, /^[0-9a-f-]{36}$/);
+    assert.notEqual(created.id, IDEMPOTENCY_ID);
+    assert.equal(await countTransactions(client, 'user-a'), 1);
+
+    await client.close();
+  });
+
+  it('id tidak valid dan body tidak valid -> 400', async () => {
+    const { db, client } = await createTestDb();
+    const app = createTestApp(db);
+
+    for (const id of ['bukan-uuid', '', null, 123, '11111111-1111-4111-8111-11111111111Z']) {
+      const res = await post(app, TOKEN_A, { ...SAMPLE, id });
+      assert.equal(res.status, 400, JSON.stringify(id));
+    }
+
+    for (const body of [
+      { ...SAMPLE, id: IDEMPOTENCY_ID, amount: 0 },
+      { ...SAMPLE, id: IDEMPOTENCY_ID, description: '   ' },
+      { ...SAMPLE, id: IDEMPOTENCY_ID, extra: true },
+    ]) {
+      assert.equal((await post(app, TOKEN_A, body)).status, 400, JSON.stringify(body));
+    }
+
+    assert.equal(await countTransactions(client, 'user-a'), 0);
+    await client.close();
+  });
+
+  it('request bersamaan id sama oleh user sama -> tepat satu baris, 201 + 200', async () => {
+    const { db, client } = await createTestDb();
+    const app = createConcurrentApp(db);
+
+    const [first, second] = await Promise.all([
+      post(app, TOKEN_A, { ...SAMPLE, id: IDEMPOTENCY_ID }),
+      post(app, TOKEN_A, {
+        ...SAMPLE,
+        id: IDEMPOTENCY_ID,
+        amount: 999,
+        description: 'Duplikat bersamaan',
+      }),
+    ]);
+    assert.deepEqual([first.status, second.status].sort(), [200, 201]);
+    assert.deepEqual(await asJson<TransactionDto>(first), await asJson<TransactionDto>(second));
+    assert.equal(await countTransactions(client, 'user-a'), 1);
+
+    await client.close();
+  });
+
+  it('request bersamaan id sama oleh user berbeda -> tepat satu baris, 201 + 409', async () => {
+    const { db, client } = await createTestDb();
+    const app = createConcurrentApp(db);
+
+    const [first, second] = await Promise.all([
+      post(app, TOKEN_A, { ...SAMPLE, id: IDEMPOTENCY_ID }),
+      post(app, TOKEN_B, { ...SAMPLE, id: IDEMPOTENCY_ID, amount: 777000 }),
+    ]);
+    assert.deepEqual([first.status, second.status].sort(), [201, 409]);
+
+    const winner = first.status === 201 ? first : second;
+    const loser = first.status === 409 ? first : second;
+    assert.equal((await asJson<TransactionDto>(winner)).id, IDEMPOTENCY_ID);
+    assert.deepEqual(await asJson<Record<string, unknown>>(loser), { error: 'Conflict' });
+    assert.equal(
+      (await countTransactions(client, 'user-a')) + (await countTransactions(client, 'user-b')),
+      1,
+    );
+
+    await client.close();
+  });
+});

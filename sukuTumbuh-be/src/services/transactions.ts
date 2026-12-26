@@ -17,6 +17,8 @@ export type TransactionInput = {
   date: string;
 };
 
+export type CreateTransactionInput = TransactionInput & { id?: string };
+
 export type TransactionUpdate = Partial<TransactionInput>;
 
 export type ListTransactionsInput = {
@@ -51,14 +53,40 @@ export async function createTransaction(
   db: AppDb,
   uid: string,
   claims: VerifiedFirebaseToken,
-  input: TransactionInput,
+  input: CreateTransactionInput,
 ) {
   await ensureUser(db, uid, claims);
-  const [created] = await db
+  const { id, ...fields } = input;
+
+  if (!id) {
+    const [created] = await db
+      .insert(transactions)
+      .values({ userId: uid, ...fields })
+      .returning();
+    return { status: 201 as const, data: toResponse(created) };
+  }
+
+  const inserted = await db
     .insert(transactions)
-    .values({ userId: uid, ...input })
+    .values({ id, userId: uid, ...fields })
+    .onConflictDoNothing({ target: transactions.id })
     .returning();
-  return toResponse(created);
+
+  if (inserted.length > 0) {
+    return { status: 201 as const, data: toResponse(inserted[0]) };
+  }
+
+  const [existing] = await db
+    .select()
+    .from(transactions)
+    .where(eq(transactions.id, id))
+    .limit(1);
+
+  if (!existing || existing.userId !== uid) {
+    throw new HTTPException(409, { message: 'Conflict' });
+  }
+
+  return { status: 200 as const, data: toResponse(existing) };
 }
 
 export async function listTransactions(

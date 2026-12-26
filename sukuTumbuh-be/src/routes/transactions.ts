@@ -52,9 +52,9 @@ transactionsRoute.post('/', async (c) => {
   const db = await c.get('getDb')();
   const uid = c.get('firebaseUid');
   const claims = c.get('firebaseClaims');
-  const created = await createTransaction(db, uid, claims, body);
+  const result = await createTransaction(db, uid, claims, body);
 
-  return c.json(created, 201);
+  return c.json(result.data, result.status);
 });
 
 transactionsRoute.get('/summary', async (c) => {

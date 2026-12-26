@@ -33,6 +33,7 @@ const descriptionSchema = z.string().trim().min(1).max(100);
 
 export const createTransactionSchema = z
   .object({
+    id: transactionIdSchema.optional(),
     type: transactionTypeSchema,
     amount: amountSchema,
     description: descriptionSchema,
