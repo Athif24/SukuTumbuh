@@ -8,6 +8,13 @@
       "when": 1798193944255,
       "tag": "0000_marvelous_adam_warlock",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798270955802,
+      "tag": "0001_naive_ego",
+      "breakpoints": true
     }
   ]
 }

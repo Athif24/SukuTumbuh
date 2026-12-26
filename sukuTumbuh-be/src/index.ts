@@ -5,6 +5,7 @@ import { type AppDb, type AppEnv, type TokenVerifier, verifyFirebaseIdToken } fr
 import { errorHandler } from './middleware/error-handler.js';
 import healthRoute from './routes/health.js';
 import meRoute from './routes/me.js';
+import transactionsRoute from './routes/transactions.js';
 
 export interface AppDeps {
   verifyToken?: TokenVerifier;
@@ -26,6 +27,7 @@ export function createApp(deps: AppDeps = {}) {
 
   app.route('/', healthRoute);
   app.route('/me', meRoute);
+  app.route('/transactions', transactionsRoute);
 
   return app;
 }
