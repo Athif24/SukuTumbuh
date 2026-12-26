@@ -98,11 +98,9 @@ function toEntryResponse(row: EntryRow): EntryDto {
   };
 }
 
-function toDateString(value: Date | string): string {
-  return value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
-}
-
 /// Baris dari runner SQL mentah (Neon HTTP / PGlite) memakai nama kolom snake_case.
+/// `date` sudah di-cast ke teks di RETURNING (`date::text AS date`) agar tidak
+/// diparsing sebagai Date waktu lokal lalu digeser oleh toISOString() di TZ positif.
 function toRawEntryResponse(row: Record<string, unknown>): EntryDto {
   return {
     id: String(row.id),
@@ -110,7 +108,7 @@ function toRawEntryResponse(row: Record<string, unknown>): EntryDto {
     type: row.type as SavingsEntryType,
     amount: Number(row.amount),
     note: String(row.note),
-    date: toDateString(row.date as Date | string),
+    date: String(row.date),
     createdAt: toIsoString(row.created_at as Date | string),
   };
 }
@@ -300,7 +298,7 @@ WHERE t.id = $3::uuid AND t.user_id = $2::text
        OR (SELECT coalesce(sum(case when type = 'deposit' then amount else -amount end), 0)
            FROM savings_entries WHERE target_id = t.id AND user_id = $2::text) >= $5::bigint)
 ON CONFLICT (id) DO NOTHING
-RETURNING id, user_id, target_id, type, amount, note, date, created_at
+RETURNING id, user_id, target_id, type, amount, note, date::text AS date, created_at
 `.trim();
 
 const DELETE_ENTRY_SQL = `
@@ -403,6 +401,16 @@ export async function deleteEntry(
     throw new HTTPException(404, { message: 'Target not found' });
   }
   if (!deleted || deleted.length === 0) {
+    // Race dua DELETE id sama: yang kalah memeriksa apakah entri sudah dihapus
+    // oleh request sebelumnya (404) atau masih ada tapi guard saldo menolak (409).
+    const [remaining] = await db
+      .select({ id: savingsEntries.id })
+      .from(savingsEntries)
+      .where(and(eq(savingsEntries.id, id), eq(savingsEntries.userId, uid)))
+      .limit(1);
+    if (!remaining) {
+      throw new HTTPException(404, { message: 'Entry not found' });
+    }
     throw new ApiError(409, 'Insufficient savings balance', ERROR_CODES.INSUFFICIENT_SAVINGS);
   }
 }

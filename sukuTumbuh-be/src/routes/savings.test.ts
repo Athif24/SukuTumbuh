@@ -612,6 +612,57 @@ describe('savings — guard savedAmount & konkurensi', () => {
     assert.equal((await asJson<TargetsResponse>(await getTargets(app, TOKEN_A))).items[0].savedAmount, 100_000);
     await client.close();
   });
+
+  it('dua DELETE entry yang sama bersamaan: satu 204, satu 404', async () => {
+    const { client, db, runner } = await createTestDb();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const app = createTestApp(db, runner, async () => { release(); });
+    const { target, deposit } = await createTargetAndDeposit(app, TOKEN_A, 100_000);
+
+    const [first, second] = await Promise.all([
+      deleteEntry(app, TOKEN_A, deposit.id),
+      deleteEntry(app, TOKEN_A, deposit.id),
+    ]);
+    await gate;
+    assert.deepEqual([first.status, second.status].sort(), [204, 404]);
+    const loser = first.status === 404 ? first : second;
+    assert.deepEqual(await asJson<Record<string, unknown>>(loser), { error: 'Entry not found' });
+    assert.deepEqual(await asJson<EntriesResponse>(await getEntries(app, TOKEN_A, target.id)), {
+      items: [], nextCursor: null,
+    });
+    await client.close();
+  });
+
+  it('INSERT_ENTRY_SQL mengembalikan date::text AS date dan DTO memakai string itu apa adanya', async () => {
+    const { client, db, runner } = await createTestDb();
+    const statementsLog: SavingsStatement[][] = [];
+    const spyRunner: SavingsBatchRunner = {
+      async batch(statements) {
+        statementsLog.push([...statements]);
+        return runner.batch(statements);
+      },
+    };
+    const app = createTestApp(db, spyRunner);
+    const target = await asJson<TargetDto>(await postTarget(app, TOKEN_A, TARGET));
+
+    for (const date of ['2026-01-01', '2026-02-28', '2026-12-25']) {
+      const res = await postEntry(app, TOKEN_A, target.id, { type: 'deposit', amount: 1000, date });
+      assert.equal(res.status, 201);
+      assert.equal((await asJson<EntryDto>(res)).date, date);
+    }
+    assert.match(statementsLog[0][1].sql, /date::text AS date/);
+
+    // Pastikan RETURNING benar-benar menghasilkan string tanggal, bukan object Date.
+    const [raw] = await runner.batch([{
+      sql: 'SELECT date::text AS date FROM savings_entries ORDER BY date ASC LIMIT 1',
+      params: [],
+    }]);
+    const row = raw[0] as { date: unknown };
+    assert.equal(typeof row.date, 'string');
+    assert.equal(row.date, '2026-01-01');
+    await client.close();
+  });
 });
 
 describe('savings — paginasi cursor', () => {
