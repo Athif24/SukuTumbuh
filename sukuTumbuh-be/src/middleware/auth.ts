@@ -3,6 +3,7 @@ import type { Context, Next } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 
 import type { db } from '../db/index.js';
+import type { SavingsBatchRunner } from '../db/runner.js';
 
 export const GOOGLE_CERTS_URL =
   'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
@@ -40,6 +41,7 @@ export interface AppEnv {
   Variables: {
     verifyToken: TokenVerifier;
     getDb: () => Promise<AppDb>;
+    getSavingsBatchRunner: () => Promise<SavingsBatchRunner>;
     firebaseUid: string;
     firebaseClaims: VerifiedFirebaseToken;
   };

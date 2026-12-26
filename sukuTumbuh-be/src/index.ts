@@ -3,16 +3,21 @@ import { logger } from 'hono/logger';
 
 import { type AppDb, type AppEnv, type TokenVerifier, verifyFirebaseIdToken } from './middleware/auth.js';
 import { errorHandler } from './middleware/error-handler.js';
+import type { SavingsBatchRunner } from './db/runner.js';
 import healthRoute from './routes/health.js';
 import meRoute from './routes/me.js';
+import savingsRoute from './routes/savings.js';
 import transactionsRoute from './routes/transactions.js';
 
 export interface AppDeps {
   verifyToken?: TokenVerifier;
   getDb?: () => Promise<AppDb>;
+  getSavingsBatchRunner?: () => Promise<SavingsBatchRunner>;
 }
 
 const defaultGetDb = async (): Promise<AppDb> => (await import('./db/index.js')).db;
+const defaultGetSavingsBatchRunner = async (): Promise<SavingsBatchRunner> =>
+  (await import('./db/index.js')).savingsBatchRunner;
 
 export function createApp(deps: AppDeps = {}) {
   const app = new Hono<AppEnv>();
@@ -21,6 +26,7 @@ export function createApp(deps: AppDeps = {}) {
   app.use('*', async (c, next) => {
     c.set('verifyToken', deps.verifyToken ?? verifyFirebaseIdToken);
     c.set('getDb', deps.getDb ?? defaultGetDb);
+    c.set('getSavingsBatchRunner', deps.getSavingsBatchRunner ?? defaultGetSavingsBatchRunner);
     await next();
   });
   app.onError(errorHandler);
@@ -28,6 +34,7 @@ export function createApp(deps: AppDeps = {}) {
   app.route('/', healthRoute);
   app.route('/me', meRoute);
   app.route('/transactions', transactionsRoute);
+  app.route('/savings', savingsRoute);
 
   return app;
 }

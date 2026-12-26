@@ -29,7 +29,12 @@ type TransactionDto = {
   createdAt: string;
 };
 type ListResponse = { items: TransactionDto[]; nextCursor: string | null };
-type SummaryResponse = { totalIncome: number; totalExpense: number; balance: number };
+type SummaryResponse = {
+  totalIncome: number;
+  totalExpense: number;
+  totalSavings: number;
+  balance: number;
+};
 
 async function asJson<T>(res: Response): Promise<T> {
   return (await res.json()) as T;
@@ -268,7 +273,7 @@ describe('transactions — CRUD & auto-ensure user', () => {
       await asJson<SummaryResponse>(
         await app.request('/transactions/summary', { headers: headers(TOKEN_A) }),
       ),
-      { totalIncome: 0, totalExpense: 0, balance: 0 },
+      { totalIncome: 0, totalExpense: 0, totalSavings: 0, balance: 0 },
     );
 
     await client.close();
@@ -297,7 +302,7 @@ describe('transactions — isolasi antar user', () => {
       await asJson<SummaryResponse>(
         await app.request('/transactions/summary', { headers: headers(TOKEN_A) }),
       ),
-      { totalIncome: 150000, totalExpense: 0, balance: 150000 },
+      { totalIncome: 150000, totalExpense: 0, totalSavings: 0, balance: 150000 },
     );
     assert.equal(await countTransactions(client, 'user-b'), 1);
 
@@ -387,7 +392,7 @@ describe('transactions — summary', () => {
       await asJson<SummaryResponse>(
         await app.request('/transactions/summary', { headers: headers(TOKEN_A) }),
       ),
-      { totalIncome: 100000, totalExpense: 50000, balance: 50000 },
+      { totalIncome: 100000, totalExpense: 50000, totalSavings: 0, balance: 50000 },
     );
 
     await post(app, TOKEN_A, { ...SAMPLE, type: 'expense', amount: 90000 });
@@ -395,7 +400,7 @@ describe('transactions — summary', () => {
       await asJson<SummaryResponse>(
         await app.request('/transactions/summary', { headers: headers(TOKEN_A) }),
       ),
-      { totalIncome: 100000, totalExpense: 140000, balance: -40000 },
+      { totalIncome: 100000, totalExpense: 140000, totalSavings: 0, balance: -40000 },
     );
 
     await client.close();
@@ -429,7 +434,7 @@ describe('transactions — cascade DELETE /me', () => {
       await asJson<SummaryResponse>(
         await app.request('/transactions/summary', { headers: headers(TOKEN_B) }),
       ),
-      { totalIncome: 777000, totalExpense: 0, balance: 777000 },
+      { totalIncome: 777000, totalExpense: 0, totalSavings: 0, balance: 777000 },
     );
 
     await client.close();

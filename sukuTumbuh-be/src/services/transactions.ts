@@ -1,7 +1,7 @@
 import { and, desc, eq, lt, or, sql } from 'drizzle-orm';
 import { HTTPException } from 'hono/http-exception';
 
-import { transactions, users } from '../db/schema.js';
+import { savingsEntries, transactions, users } from '../db/schema.js';
 import type { AppDb, VerifiedFirebaseToken } from '../middleware/auth.js';
 import {
   decodeCursor,
@@ -151,16 +151,23 @@ export async function getTransactionsSummary(db: AppDb, uid: string) {
     .select({
       totalIncome: sql<string>`coalesce(sum(case when ${transactions.type} = 'income' then ${transactions.amount} else 0 end), 0)`,
       totalExpense: sql<string>`coalesce(sum(case when ${transactions.type} = 'expense' then ${transactions.amount} else 0 end), 0)`,
+      totalSavings: sql<string>`coalesce((
+        select sum(case when ${savingsEntries.type} = 'deposit' then ${savingsEntries.amount} else -${savingsEntries.amount} end)
+        from ${savingsEntries}
+        where ${savingsEntries.userId} = ${uid}
+      ), 0)`,
     })
     .from(transactions)
     .where(eq(transactions.userId, uid));
 
   const totalIncome = Number(row?.totalIncome ?? 0);
   const totalExpense = Number(row?.totalExpense ?? 0);
+  const totalSavings = Number(row?.totalSavings ?? 0);
   return {
     totalIncome,
     totalExpense,
-    balance: totalIncome - totalExpense,
+    totalSavings,
+    balance: totalIncome - totalExpense - totalSavings,
   };
 }
 

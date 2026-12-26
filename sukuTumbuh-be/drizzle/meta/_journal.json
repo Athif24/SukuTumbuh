@@ -15,6 +15,13 @@
       "when": 1798270955802,
       "tag": "0001_naive_ego",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798290983371,
+      "tag": "0002_careful_deathbird",
+      "breakpoints": true
     }
   ]
 }
