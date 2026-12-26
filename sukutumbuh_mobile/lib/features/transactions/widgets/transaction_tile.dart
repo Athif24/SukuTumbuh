@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../../core/utils/date_formatter.dart';
+import '../models/queued_transaction.dart';
 import '../models/transaction.dart';
 
 class TransactionTile extends StatelessWidget {
@@ -10,10 +11,14 @@ class TransactionTile extends StatelessWidget {
     super.key,
     required this.transaction,
     this.onTap,
+    this.queueStatus,
+    this.failureReason,
   });
 
   final TransactionItem transaction;
   final VoidCallback? onTap;
+  final QueueStatus? queueStatus;
+  final String? failureReason;
 
   @override
   Widget build(BuildContext context) {
@@ -21,6 +26,16 @@ class TransactionTile extends StatelessWidget {
     final amountColor = isIncome ? AppColors.primary : AppColors.error;
     final sign = isIncome ? '+' : '−';
     final amountText = '$sign${formatRupiah(transaction.amount)}';
+    final badge = switch (queueStatus) {
+      QueueStatus.pending || QueueStatus.sending => 'Menunggu terkirim',
+      QueueStatus.failed => failureReason == null || failureReason!.isEmpty
+          ? 'Gagal'
+          : 'Gagal: $failureReason',
+      QueueStatus.pendingDelete || null => null,
+    };
+    final badgeColor = queueStatus == QueueStatus.failed
+        ? AppColors.error
+        : AppColors.gold;
 
     return InkWell(
       onTap: onTap,
@@ -51,6 +66,17 @@ class TransactionTile extends StatelessWidget {
                       fontSize: 12,
                     ),
                   ),
+                  if (badge != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      badge,
+                      style: TextStyle(
+                        color: badgeColor,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),

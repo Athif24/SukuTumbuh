@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/dio_client.dart';
+import '../../../core/offline/offline_providers.dart';
 import '../data/auth_gateway.dart';
 import '../data/auth_repository.dart';
 import '../../home/data/profile_api.dart';
@@ -28,6 +29,7 @@ final authRepositoryProvider = Provider<AuthRepository>(
   (ref) => AuthRepository(
     ref.read(authGatewayProvider),
     ref.read(profileApiProvider),
+    ref.read(offlineStoreProvider),
   ),
 );
 

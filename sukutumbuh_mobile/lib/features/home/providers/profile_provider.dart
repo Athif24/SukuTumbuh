@@ -1,13 +1,16 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/offline/offline_providers.dart';
 import '../../auth/data/auth_gateway.dart';
 import '../../auth/providers/auth_providers.dart';
+import '../../transactions/providers/offline_sync_controller.dart';
 import '../models/profile.dart';
 
 /// Memuat profil /me dan menjamin data pengguna lama tidak pernah
 /// ditampilkan setelah akun berganti.
 class ProfileController extends Notifier<AsyncValue<Profile?>> {
   String? _loadedUid;
+  String? _loadingUid;
   bool _loading = false;
 
   @override
@@ -25,6 +28,7 @@ class ProfileController extends Notifier<AsyncValue<Profile?>> {
   }
 
   Future<void> _handleAuthChanged(String? uid) async {
+    if (_loading && _loadingUid == uid && _loadedUid != uid) return;
     _clear();
     if (uid == null || ref.read(registrationInProgressProvider)) return;
     await load(force: true);
@@ -47,6 +51,7 @@ class ProfileController extends Notifier<AsyncValue<Profile?>> {
     if (_loading && !force) return;
 
     _loading = true;
+    _loadingUid = uid;
     state = const AsyncLoading<Profile?>();
     try {
       final profile = await ref.read(profileApiProvider).getMe();
@@ -55,9 +60,16 @@ class ProfileController extends Notifier<AsyncValue<Profile?>> {
       state = AsyncData<Profile?>(profile);
     } catch (error, stackTrace) {
       if (ref.read(authGatewayProvider).currentUser?.uid != uid) return;
+      if (error is BackendFailure && error.statusCode == null) {
+        // Profil gagal dimuat saat offline tidak boleh menghalangi aplikasi dibuka.
+        ref.read(offlineStatusProvider.notifier).reportOffline();
+        state = const AsyncData<Profile?>(null);
+        return;
+      }
       state = AsyncError<Profile?>(error, stackTrace);
     } finally {
       _loading = false;
+      _loadingUid = null;
     }
   }
 
@@ -83,6 +95,7 @@ class ProfileController extends Notifier<AsyncValue<Profile?>> {
     required String email,
     required String password,
   }) async {
+    ref.read(offlineSyncControllerProvider.notifier).cancelForCurrentUser();
     await ref
         .read(authRepositoryProvider)
         .deleteAccount(email: email, password: password);

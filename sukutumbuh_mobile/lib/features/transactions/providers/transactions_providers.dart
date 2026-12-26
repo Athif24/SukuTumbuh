@@ -200,6 +200,7 @@ class TransactionListState {
 
 class TransactionSummaryController extends Notifier<AsyncValue<TransactionSummary>> {
   String? _loadedUid;
+  String? _loadingUid;
   bool _loading = false;
   int _generation = 0;
   TransactionSummary? _lastServerSummary;
@@ -228,8 +229,10 @@ class TransactionSummaryController extends Notifier<AsyncValue<TransactionSummar
   String? get _uid => ref.read(authGatewayProvider).currentUser?.uid;
 
   Future<void> _handleAuthChanged(String? uid) async {
+    if (_loading && _loadingUid == uid && _loadedUid != uid) return;
     _generation++;
     _loading = false;
+    _loadingUid = null;
     _loadedUid = null;
     _lastServerSummary = null;
     state = const AsyncData<TransactionSummary>(TransactionSummary.zero);
@@ -250,6 +253,7 @@ class TransactionSummaryController extends Notifier<AsyncValue<TransactionSummar
     if (uid == null) {
       _generation++;
       _loading = false;
+      _loadingUid = null;
       _loadedUid = null;
       _lastServerSummary = null;
       state = const AsyncData<TransactionSummary>(TransactionSummary.zero);
@@ -259,6 +263,7 @@ class TransactionSummaryController extends Notifier<AsyncValue<TransactionSummar
     if (_loading && !force) return;
     final generation = ++_generation;
     _loading = true;
+    _loadingUid = uid;
     state = const AsyncLoading<TransactionSummary>();
     try {
       final data = await readOfflineView(ref, uid);
@@ -288,7 +293,10 @@ class TransactionSummaryController extends Notifier<AsyncValue<TransactionSummar
         state = AsyncError<TransactionSummary>(error, stackTrace);
       }
     } finally {
-      if (generation == _generation) _loading = false;
+      if (generation == _generation) {
+        _loading = false;
+        _loadingUid = null;
+      }
     }
   }
 
@@ -327,6 +335,7 @@ class TransactionSummaryController extends Notifier<AsyncValue<TransactionSummar
 
 class RecentTransactionsController extends Notifier<AsyncValue<List<TransactionItem>>> {
   String? _loadedUid;
+  String? _loadingUid;
   bool _loading = false;
   int _generation = 0;
   List<TransactionItem>? _lastServerItems;
@@ -355,8 +364,10 @@ class RecentTransactionsController extends Notifier<AsyncValue<List<TransactionI
   String? get _uid => ref.read(authGatewayProvider).currentUser?.uid;
 
   Future<void> _handleAuthChanged(String? uid) async {
+    if (_loading && _loadingUid == uid && _loadedUid != uid) return;
     _generation++;
     _loading = false;
+    _loadingUid = null;
     _loadedUid = null;
     _lastServerItems = null;
     state = const AsyncData<List<TransactionItem>>(<TransactionItem>[]);
@@ -377,6 +388,7 @@ class RecentTransactionsController extends Notifier<AsyncValue<List<TransactionI
     if (uid == null) {
       _generation++;
       _loading = false;
+      _loadingUid = null;
       _loadedUid = null;
       _lastServerItems = null;
       state = const AsyncData<List<TransactionItem>>(<TransactionItem>[]);
@@ -386,6 +398,7 @@ class RecentTransactionsController extends Notifier<AsyncValue<List<TransactionI
     if (_loading && !force) return;
     final generation = ++_generation;
     _loading = true;
+    _loadingUid = uid;
     state = const AsyncLoading<List<TransactionItem>>();
     try {
       final data = await readOfflineView(ref, uid);
@@ -425,7 +438,10 @@ class RecentTransactionsController extends Notifier<AsyncValue<List<TransactionI
         state = AsyncError<List<TransactionItem>>(error, stackTrace);
       }
     } finally {
-      if (generation == _generation) _loading = false;
+      if (generation == _generation) {
+        _loading = false;
+        _loadingUid = null;
+      }
     }
   }
 
@@ -466,6 +482,7 @@ class RecentTransactionsController extends Notifier<AsyncValue<List<TransactionI
 
 class TransactionsListController extends Notifier<TransactionListState> {
   String? _loadedUid;
+  String? _loadingUid;
   TransactionFilter _filter = TransactionFilter.all;
   bool _loading = false;
   bool _loadingMore = false;
@@ -501,10 +518,12 @@ class TransactionsListController extends Notifier<TransactionListState> {
   void _invalidate() {
     _generation++;
     _loading = false;
+    _loadingUid = null;
     _loadingMore = false;
   }
 
   Future<void> _handleAuthChanged(String? uid) async {
+    if (_loading && _loadingUid == uid && _loadedUid != uid) return;
     _invalidate();
     _loadedUid = null;
     _lastFirstPage = null;
@@ -535,6 +554,7 @@ class TransactionsListController extends Notifier<TransactionListState> {
     if (_loading && !force) return;
     final generation = ++_generation;
     _loading = true;
+    _loadingUid = uid;
     state = state.copyWith(isLoading: true, clearError: true);
     try {
       final data = await readOfflineView(ref, uid);
@@ -585,7 +605,10 @@ class TransactionsListController extends Notifier<TransactionListState> {
         );
       }
     } finally {
-      if (generation == _generation) _loading = false;
+      if (generation == _generation) {
+        _loading = false;
+        _loadingUid = null;
+      }
     }
   }
 
@@ -773,13 +796,18 @@ class TransactionMutationController extends Notifier<AsyncValue<void>> {
       if (ref.read(offlineStatusProvider).isOffline) {
         throw const OfflineMutationFailure();
       }
-      await ref.read(transactionsApiProvider).updateTransaction(
-            id: id,
-            type: type,
-            amount: amount,
-            description: description,
-            date: date,
-          );
+      try {
+        await ref.read(transactionsApiProvider).updateTransaction(
+              id: id,
+              type: type,
+              amount: amount,
+              description: description,
+              date: date,
+            );
+      } on BackendFailure catch (error) {
+        if (isNetworkFailure(error)) throw const OfflineMutationFailure();
+        rethrow;
+      }
       await _refreshAll();
     });
     state = result;
@@ -798,7 +826,12 @@ class TransactionMutationController extends Notifier<AsyncValue<void>> {
       if (ref.read(offlineStatusProvider).isOffline) {
         throw const OfflineMutationFailure();
       }
-      await ref.read(transactionsApiProvider).deleteTransaction(id);
+      try {
+        await ref.read(transactionsApiProvider).deleteTransaction(id);
+      } on BackendFailure catch (error) {
+        if (isNetworkFailure(error)) throw const OfflineMutationFailure();
+        rethrow;
+      }
       await _refreshAll();
     });
     state = result;
@@ -811,6 +844,32 @@ class TransactionMutationController extends Notifier<AsyncValue<void>> {
       ref.read(recentTransactionsControllerProvider.notifier).refresh(),
       ref.read(transactionsListControllerProvider.notifier).refresh(),
     ]);
+  }
+}
+
+/// Peta `id -> item antrean` untuk akun aktif; dipakai UI untuk badge
+/// "Menunggu terkirim" / "Gagal" dan hitungan catatan gagal di Beranda.
+class OfflineQueueLookupController
+    extends Notifier<Map<String, QueuedTransaction>> {
+  String? _loadedUid;
+
+  @override
+  Map<String, QueuedTransaction> build() {
+    ref.keepAlive();
+    final uid = ref.watch(authStateChangesProvider).value?.uid ??
+        ref.read(authGatewayProvider).currentUser?.uid;
+    ref.watch(queueRevisionProvider);
+    final changed = uid != _loadedUid;
+    _loadedUid = uid;
+    if (uid == null) return const {};
+    Future.microtask(() => _load(uid));
+    return changed ? const {} : state;
+  }
+
+  Future<void> _load(String uid) async {
+    final queue = await ref.read(offlineStoreProvider).readQueue(uid);
+    if (uid != ref.read(authGatewayProvider).currentUser?.uid) return;
+    state = {for (final item in queue) item.id: item};
   }
 }
 
@@ -832,4 +891,9 @@ final transactionsListControllerProvider =
 final transactionMutationControllerProvider =
     NotifierProvider<TransactionMutationController, AsyncValue<void>>(
   TransactionMutationController.new,
+);
+
+final offlineQueueLookupProvider =
+    NotifierProvider<OfflineQueueLookupController, Map<String, QueuedTransaction>>(
+  OfflineQueueLookupController.new,
 );

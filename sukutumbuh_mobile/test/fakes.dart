@@ -236,12 +236,24 @@ class FakeConnectivityGateway implements ConnectivityGateway {
 class FakeOfflineStore implements OfflineStore {
   final Map<String, String> _cache = {};
   final Map<String, QueuedTransaction> _outbox = {};
+  Completer<void>? _txnTail;
 
   String _cacheKey(String uid, String key) => '$uid|$key';
 
   @override
-  Future<T> transaction<T>(Future<T> Function(OfflineStore store) action) =>
-      action(this);
+  Future<T> transaction<T>(Future<T> Function(OfflineStore store) action) async {
+    // Serialkan seperti Database.transaction di SqfliteOfflineStore agar
+    // read-modify-write snapshot tidak saling menimpa saat berbarengan.
+    final previous = _txnTail;
+    final completer = Completer<void>();
+    _txnTail = completer;
+    if (previous != null) await previous.future;
+    try {
+      return await action(this);
+    } finally {
+      completer.complete();
+    }
+  }
 
   @override
   Future<void> saveCache(String uid, String key, String payload) async {
@@ -574,6 +586,8 @@ class FakeTransactionsApi implements TransactionsApi {
       _idOwner[item.id] = uid;
     }
   }
+
+  List<TransactionItem> itemsOf(String uid) => List.unmodifiable(_items(uid));
 
   /// Menyiapkan catatan milik `ownerUid` dengan `id` tertentu untuk menguji
   /// idempotensi (200) atau kepemilikan ID oleh akun lain (409).

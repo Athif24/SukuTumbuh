@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/offline/offline_providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../shared/widgets/app_button.dart';
 import '../../../shared/widgets/app_card.dart';
@@ -11,6 +12,7 @@ import '../../auth/providers/auth_providers.dart';
 import '../../auth/screens/login_screen.dart';
 import '../../home/models/profile.dart';
 import '../../home/providers/profile_provider.dart';
+import '../../transactions/providers/offline_sync_controller.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
@@ -70,12 +72,41 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   }
 
   Future<void> _signOut() async {
+    final uid = ref.read(authGatewayProvider).currentUser?.uid;
+    final pending =
+        uid == null ? 0 : await ref.read(offlineStoreProvider).pendingCount(uid);
+    if (!mounted) return;
+    if (pending > 0) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Antrean belum terkirim'),
+          content: Text(
+            'Antrean belum terkirim ($pending catatan). Keluar? '
+            'Antrean tetap tersimpan di HP ini dan akan dikirim saat masuk kembali.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Keluar'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
+
     setState(() {
       _signingOut = true;
       _errorMessage = null;
     });
 
     try {
+      ref.read(offlineSyncControllerProvider.notifier).cancelForCurrentUser();
       await ref.read(authRepositoryProvider).signOut();
     } catch (error) {
       if (!mounted) return;

@@ -2,10 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/offline/offline_providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../auth/screens/login_screen.dart';
+import '../models/queued_transaction.dart';
 import '../models/transaction.dart';
+import '../providers/offline_sync_controller.dart';
 import '../providers/transactions_providers.dart';
 import '../utils/transaction_error_messages.dart';
 import '../widgets/transaction_tile.dart';
@@ -47,6 +50,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
   }
 
   Future<void> _refresh() async {
+    await ref.read(offlineSyncControllerProvider.notifier).sync();
     await ref.read(transactionsListControllerProvider.notifier).refresh();
   }
 
@@ -58,6 +62,8 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
   }
 
   Future<void> _onItemTap(TransactionItem tx) async {
+    final queued = ref.read(offlineQueueLookupProvider)[tx.id];
+    final isFailed = queued?.status == QueueStatus.failed;
     final action = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: AppColors.surface,
@@ -82,7 +88,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                 const SizedBox(height: 12),
                 ListTile(
                   leading: const Icon(Icons.edit_outlined, color: AppColors.border),
-                  title: const Text('Ubah'),
+                  title: Text(isFailed ? 'Perbaiki' : 'Ubah'),
                   onTap: () => Navigator.of(context).pop('edit'),
                 ),
                 ListTile(
@@ -103,22 +109,21 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     if (!mounted || action == null) return;
     if (action == 'edit') {
       await context.push<bool>('/transactions/edit', extra: tx);
-      // mutation already refreshes; but ensure list is current
-      if (mounted) {
-        // no-op: provider refreshed by mutation
-      }
     } else if (action == 'delete') {
-      await _confirmDelete(tx);
+      await _confirmDelete(tx, isQueued: queued != null);
     }
   }
 
-  Future<void> _confirmDelete(TransactionItem tx) async {
+  Future<void> _confirmDelete(TransactionItem tx,
+      {required bool isQueued}) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Hapus catatan?'),
         content: Text(
-          'Catatan "${tx.description}" akan dihapus. Tindakan ini tidak dapat dibatalkan.',
+          isQueued
+              ? 'Catatan "${tx.description}" akan dihapus dari antrean.'
+              : 'Catatan "${tx.description}" akan dihapus. Tindakan ini tidak dapat dibatalkan.',
         ),
         actions: [
           TextButton(
@@ -158,11 +163,29 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     final state = ref.watch(transactionsListControllerProvider);
     final controller = ref.read(transactionsListControllerProvider.notifier);
     final filter = controller.filter;
+    final offlineStatus = ref.watch(offlineStatusProvider);
+    final queued = ref.watch(offlineQueueLookupProvider);
 
     return SafeArea(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (offlineStatus.isOffline) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: AppCard(
+                color: AppColors.goldLight,
+                padding: const EdgeInsets.all(12),
+                child: const Text(
+                  'Offline, data terakhir',
+                  style: TextStyle(
+                    color: AppColors.border,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          ],
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
             child: Text(
@@ -182,7 +205,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
           Expanded(
             child: RefreshIndicator(
               onRefresh: _refresh,
-              child: _buildBody(state),
+              child: _buildBody(state, queued),
             ),
           ),
         ],
@@ -190,7 +213,10 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     );
   }
 
-  Widget _buildBody(TransactionListState state) {
+  Widget _buildBody(
+    TransactionListState state,
+    Map<String, QueuedTransaction> queued,
+  ) {
     if (state.isLoading && state.items.isEmpty) {
       return ListView(
         physics: const AlwaysScrollableScrollPhysics(),
@@ -271,6 +297,8 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
         return TransactionTile(
           transaction: tx,
           onTap: () => _onItemTap(tx),
+          queueStatus: queued[tx.id]?.status,
+          failureReason: queued[tx.id]?.failureReason,
         );
       },
     );

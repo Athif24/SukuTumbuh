@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/offline/offline_providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../auth/screens/login_screen.dart';
+import '../../transactions/providers/offline_sync_controller.dart';
 import '../../transactions/providers/transactions_providers.dart';
 import '../../transactions/utils/transaction_error_messages.dart';
 import '../../transactions/widgets/transaction_tile.dart';
@@ -32,6 +34,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Future<void> _refresh() async {
+    await ref.read(offlineSyncControllerProvider.notifier).sync();
     await Future.wait([
       ref.read(profileControllerProvider.notifier).refresh(),
       ref.read(transactionSummaryControllerProvider.notifier).refresh(),
@@ -44,6 +47,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final profileState = ref.watch(profileControllerProvider);
     final summaryState = ref.watch(transactionSummaryControllerProvider);
     final recentState = ref.watch(recentTransactionsControllerProvider);
+    final offlineStatus = ref.watch(offlineStatusProvider);
+    final queued = ref.watch(offlineQueueLookupProvider);
+    final failedCount = failedQueueCount(queued.values.toList());
 
     final summaryError = summaryState.hasError
         ? mapTransactionError(summaryState.error!)
@@ -93,6 +99,35 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ],
             ),
             const SizedBox(height: 16),
+            if (offlineStatus.isOffline) ...[
+              AppCard(
+                color: AppColors.goldLight,
+                padding: const EdgeInsets.all(12),
+                child: const Text(
+                  'Offline, data terakhir',
+                  style: TextStyle(
+                    color: AppColors.border,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            if (failedCount > 0) ...[
+              AppCard(
+                color: AppColors.goldLight,
+                padding: const EdgeInsets.all(12),
+                child: Text(
+                  '$failedCount catatan gagal belum dihitung ke saldo. '
+                  'Perbaiki atau hapus di Riwayat.',
+                  style: const TextStyle(
+                    color: AppColors.border,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             if (errorMessage != null) ...[
               ErrorBanner(message: errorMessage),
               const SizedBox(height: 12),
@@ -191,7 +226,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   children: [
                     for (int i = 0; i < recentState.value!.length; i++) ...[
                       if (i > 0) const Divider(height: 1),
-                      TransactionTile(transaction: recentState.value![i]),
+                      TransactionTile(
+                        transaction: recentState.value![i],
+                        queueStatus:
+                            queued[recentState.value![i].id]?.status,
+                        failureReason:
+                            queued[recentState.value![i].id]?.failureReason,
+                      ),
                     ],
                   ],
                 ),

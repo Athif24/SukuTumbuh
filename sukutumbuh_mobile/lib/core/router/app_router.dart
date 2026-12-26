@@ -20,8 +20,16 @@ const Set<String> _publicRoutes = {
   '/forgot-password',
 };
 
+/// UID efektif untuk router: saat cold start offline stream auth belum
+/// memancarkan user, jadi fallback ke `currentUser`. Deduplikasi berdasarkan
+/// uid mencegah GoRouter dibuat ulang saat stream akhirnya memancarkan uid sama.
+final _routerAuthUidProvider = Provider<String?>((ref) {
+  final async = ref.watch(authStateChangesProvider);
+  return async.value?.uid ?? ref.read(authGatewayProvider).currentUser?.uid;
+});
+
 final appRouterProvider = Provider<GoRouter>((ref) {
-  final user = ref.watch(authStateChangesProvider).value;
+  final uid = ref.watch(_routerAuthUidProvider);
   final registering = ref.watch(registrationInProgressProvider);
 
   return GoRouter(
@@ -32,7 +40,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       if (registering) {
         return location == '/register' ? null : '/register';
       }
-      if (user == null) {
+      if (uid == null) {
         return _publicRoutes.contains(location) ? null : '/login';
       }
       return _publicRoutes.contains(location) ? '/' : null;

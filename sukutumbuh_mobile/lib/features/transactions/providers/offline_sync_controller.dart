@@ -12,7 +12,7 @@ import '../models/transaction_summary.dart';
 import 'transactions_providers.dart';
 
 class OfflineSyncController extends Notifier<void> {
-  bool _running = false;
+  Object? _runToken;
   bool _resyncRequested = false;
   int _generation = 0;
   String? _activeUid;
@@ -32,12 +32,34 @@ class OfflineSyncController extends Notifier<void> {
         Future.microtask(() => sync());
       }
     });
-    ref.onDispose(subscription.cancel);
+    final authSub = ref.listen<AsyncValue<AppAuthUser?>>(
+      authStateChangesProvider,
+      (previous, next) {
+        final uid = next.value?.uid;
+        if (uid != null && uid != previous?.value?.uid) {
+          // Kirim antrean akun yang baru masuk (mis. setelah Keluar lalu masuk lagi).
+          Future.microtask(() => sync());
+        }
+      },
+    );
+    ref.onDispose(() {
+      subscription.cancel();
+      authSub.close();
+    });
   }
 
   bool _isCurrent(String uid, int generation) =>
       generation == _generation &&
       ref.read(authGatewayProvider).currentUser?.uid == uid;
+
+  /// Membatalkan sinkronisasi yang sedang berjalan untuk akun aktif
+  /// (dipanggil sebelum Keluar / Hapus Akun).
+  void cancelForCurrentUser() {
+    _generation++;
+    _activeUid = null;
+    _resyncRequested = false;
+    _runToken = null;
+  }
 
   /// Dipanggil saat app dibuka / resumed / koneksi pulih.
   /// Tidak melakukan request bila antrean & penghapusan tertunda kosong,
@@ -45,18 +67,19 @@ class OfflineSyncController extends Notifier<void> {
   Future<void> sync({bool forceRefresh = false}) async {
     final uid = ref.read(authGatewayProvider).currentUser?.uid;
     if (uid == null) return;
-    if (_activeUid != uid) {
+    if (_activeUid != uid || _runToken == null) {
       _activeUid = uid;
       _generation++;
       _staleResetDone = false;
     }
     if (forceRefresh) _resyncRequested = true;
-    if (_running) {
+    if (_runToken != null) {
       _resyncRequested = true;
       return;
     }
 
-    _running = true;
+    final token = Object();
+    _runToken = token;
     final generation = _generation;
     try {
       do {
@@ -65,7 +88,10 @@ class OfflineSyncController extends Notifier<void> {
         forceRefresh = false;
       } while (_resyncRequested && _isCurrent(uid, generation));
     } finally {
-      if (generation == _generation) _running = false;
+      if (identical(_runToken, token)) {
+        _runToken = null;
+        _resyncRequested = false;
+      }
     }
   }
 

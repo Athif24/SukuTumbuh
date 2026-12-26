@@ -1,13 +1,15 @@
+import '../../../core/offline/offline_store.dart';
 import '../../home/data/profile_api.dart';
 import '../../home/models/profile.dart';
 import 'auth_error_messages.dart';
 import 'auth_gateway.dart';
 
 class AuthRepository {
-  AuthRepository(this._auth, this._profileApi);
+  AuthRepository(this._auth, this._profileApi, this._offlineStore);
 
   final AuthGateway _auth;
   final ProfileApi _profileApi;
+  final OfflineStore _offlineStore;
 
   Future<void> signIn({
     required String email,
@@ -73,6 +75,9 @@ class AuthRepository {
         'Silakan masuk kembali lalu coba hapus akun lagi dari layar Profil',
       );
     }
+
+    // Hapus cache & antrean milik akun ini hanya setelah akun benar-benar terhapus.
+    await _offlineStore.clearAccount(user.uid);
   }
 
   Future<void> signOut() => _auth.signOut();
