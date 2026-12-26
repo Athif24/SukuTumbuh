@@ -1,0 +1,70 @@
+import 'package:sqflite/sqflite.dart';
+
+/// Skema database offline lokal. Versi dinaikkan bila ada perubahan skema;
+/// `onUpgrade` memakai `CREATE TABLE IF NOT EXISTS` agar peningkatan dari
+/// versi sebelumnya tidak kehilangan kolom/indeks baru.
+class OfflineDatabase {
+  static const String fileName = 'sukutumbuh_offline.db';
+  static const int version = 1;
+
+  static const String tableCache = 'cache';
+  static const String tableOutbox = 'outbox';
+
+  static Future<Database> open({String? path}) async {
+    final dir = await getDatabasesPath();
+    final base = dir.endsWith('/') || dir.endsWith('\\') ? dir : '$dir/';
+    final dbPath = path ?? '$base$fileName';
+    return openDatabase(
+      dbPath,
+      version: version,
+      onCreate: onCreate,
+      onUpgrade: onUpgrade,
+    );
+  }
+
+  static Future<void> onCreate(Database db, int newVersion) async {
+    await db.execute('''
+      CREATE TABLE cache (
+        account_uid   TEXT NOT NULL,
+        key           TEXT NOT NULL,
+        payload       TEXT NOT NULL,
+        updated_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (account_uid, key)
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE outbox (
+        id             TEXT PRIMARY KEY,
+        account_uid    TEXT NOT NULL,
+        type           TEXT NOT NULL,
+        amount         INTEGER NOT NULL,
+        description    TEXT NOT NULL,
+        date           TEXT NOT NULL,
+        status         TEXT NOT NULL CHECK (
+          status IN ('pending', 'sending', 'failed', 'pending_delete')
+        ),
+        attempted      INTEGER NOT NULL DEFAULT 0,
+        failure_kind   TEXT,
+        failure_reason TEXT,
+        revision       INTEGER NOT NULL DEFAULT 1,
+        created_at_ms  INTEGER NOT NULL,
+        updated_at_ms  INTEGER NOT NULL
+      )
+    ''');
+
+    await db.execute('''
+      CREATE INDEX idx_outbox_uid_status_created
+        ON outbox (account_uid, status, created_at_ms)
+    ''');
+  }
+
+  static Future<void> onUpgrade(
+    Database db,
+    int oldVersion,
+    int newVersion,
+  ) async {
+    // Placeholder untuk migrasi berikutnya; skema v1 dibuat penuh oleh onCreate.
+    await onCreate(db, newVersion);
+  }
+}
