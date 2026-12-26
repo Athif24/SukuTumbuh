@@ -102,49 +102,39 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
               const SizedBox(height: 12),
             ],
-            if (summaryState.isLoading) ...[
-              AppCard(
-                child: Column(
-                  children: [
-                    const Center(child: CircularProgressIndicator()),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Memuat saldo...',
-                      style: const TextStyle(color: AppColors.border),
-                      textAlign: TextAlign.center,
-                    ),
-                  ],
+            _SummaryCard(
+              label: 'Saldo tersedia',
+              amount: summaryState.value?.balance,
+              backgroundColor: AppColors.primary,
+              labelColor: Colors.white,
+              amountColor: Colors.white,
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: _SummaryCard(
+                    label: 'Pemasukan',
+                    amount: summaryState.value?.totalIncome,
+                    backgroundColor: AppColors.surface,
+                    labelColor: AppColors.border,
+                    amountColor: AppColors.primary,
+                    compact: true,
+                  ),
                 ),
-              ),
-            ] else ...[
-              _SummaryCard(
-                label: 'Saldo tersedia',
-                amount: summaryState.value?.balance ?? 0,
-                color: AppColors.primary,
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: _SummaryCard(
-                      label: 'Pemasukan',
-                      amount: summaryState.value?.totalIncome ?? 0,
-                      color: AppColors.primary,
-                      compact: true,
-                    ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _SummaryCard(
+                    label: 'Pengeluaran',
+                    amount: summaryState.value?.totalExpense,
+                    backgroundColor: AppColors.surface,
+                    labelColor: AppColors.border,
+                    amountColor: AppColors.error,
+                    compact: true,
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _SummaryCard(
-                      label: 'Pengeluaran',
-                      amount: summaryState.value?.totalExpense ?? 0,
-                      color: AppColors.error,
-                      compact: true,
-                    ),
-                  ),
-                ],
-              ),
-            ],
+                ),
+              ],
+            ),
             const SizedBox(height: 24),
             Row(
               children: [
@@ -168,22 +158,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 padding: EdgeInsets.symmetric(vertical: 24),
                 child: Center(child: CircularProgressIndicator()),
               ),
-            ] else if (recentState.hasError) ...[
-              AppCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    ErrorBanner(message: mapTransactionError(recentState.error!)),
-                    const SizedBox(height: 12),
-                    OutlinedButton(
-                      onPressed: _refresh,
-                      child: const Text('Coba Lagi'),
-                    ),
-                  ],
-                ),
-              ),
-            ] else if (recentState.value == null ||
-                recentState.value!.isEmpty) ...[
+            ] else if (!recentState.hasError &&
+                (recentState.value == null || recentState.value!.isEmpty)) ...[
               AppCard(
                 child: Column(
                   children: [
@@ -208,7 +184,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ],
                 ),
               ),
-            ] else ...[
+            ] else if (!recentState.hasError) ...[
               AppCard(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
                 child: Column(
@@ -232,18 +208,22 @@ class _SummaryCard extends StatelessWidget {
   const _SummaryCard({
     required this.label,
     required this.amount,
-    required this.color,
+    required this.backgroundColor,
+    required this.labelColor,
+    required this.amountColor,
     this.compact = false,
   });
 
   final String label;
-  final int amount;
-  final Color color;
+  final int? amount;
+  final Color backgroundColor;
+  final Color labelColor;
+  final Color amountColor;
   final bool compact;
 
   @override
   Widget build(BuildContext context) {
-    final amountText = formatRupiah(amount);
+    final amountText = amount == null ? '—' : formatRupiah(amount!);
     final estimatedChars = amountText.length;
     final fontSize = compact
         ? (estimatedChars > 14
@@ -259,7 +239,7 @@ class _SummaryCard extends StatelessWidget {
 
     return AppCard(
       padding: EdgeInsets.all(compact ? 12 : 16),
-      color: color,
+      color: backgroundColor,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -269,8 +249,8 @@ class _SummaryCard extends StatelessWidget {
             child: Text(
               label,
               maxLines: 1,
-              style: const TextStyle(
-                color: Colors.white,
+              style: TextStyle(
+                color: labelColor,
                 fontFamily: 'PressStart2P',
                 fontSize: 10,
                 height: 1.6,
@@ -285,7 +265,7 @@ class _SummaryCard extends StatelessWidget {
               amountText,
               maxLines: 1,
               style: TextStyle(
-                color: Colors.white,
+                color: amountColor,
                 fontFamily: 'PressStart2P',
                 fontSize: fontSize,
                 height: 1.5,
