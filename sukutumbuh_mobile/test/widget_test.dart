@@ -7,11 +7,18 @@ import 'package:sukutumbuh_mobile/main.dart';
 
 import 'fakes.dart';
 
-Widget buildTestApp(FakeAuthGateway auth, FakeProfileApi api) {
+Widget buildTestApp(
+  FakeAuthGateway auth,
+  FakeProfileApi api, [
+  FakeTransactionsApi? transactionsApi,
+]) {
   return ProviderScope(
     overrides: [
       authGatewayProvider.overrideWithValue(auth),
       profileApiProvider.overrideWithValue(api),
+      transactionsApiProvider.overrideWithValue(
+        transactionsApi ?? FakeTransactionsApi(auth),
+      ),
     ],
     child: const SukuTumbuhApp(),
   );
@@ -43,22 +50,27 @@ void main() {
     expect(find.text('Belum punya akun? Daftar'), findsOneWidget);
   });
 
-  testWidgets('Beranda menampilkan sapaan dari GET /me',
+  testWidgets('Beranda menampilkan saldo dari GET /transactions/summary',
       (tester) async {
     await auth.signInAs('uid-1', name: 'Andi');
-    await tester.pumpWidget(buildTestApp(auth, api));
+    final txApi = FakeTransactionsApi(auth);
+    await tester.pumpWidget(buildTestApp(auth, api, txApi));
     await settle(tester);
 
-    expect(find.text('Halo, Andi!'), findsOneWidget);
+    expect(find.text('Saldo tersedia'), findsOneWidget);
+    expect(find.text('Pemasukan'), findsOneWidget);
+    expect(find.text('Pengeluaran'), findsOneWidget);
+    expect(find.text('Catatan terbaru'), findsOneWidget);
+    expect(txApi.calls, contains('GET /transactions/summary'));
     expect(api.calls, contains('GET /me'));
   });
 
-  testWidgets('Fallback sapaan Pengguna bila nama kosong', (tester) async {
+  testWidgets('Layar kosong Beranda saat belum ada catatan', (tester) async {
     await auth.signInAs('uid-1', name: null);
     await tester.pumpWidget(buildTestApp(auth, api));
     await settle(tester);
 
-    expect(find.text('Halo, Pengguna!'), findsOneWidget);
+    expect(find.text('Belum ada catatan'), findsOneWidget);
   });
 
   testWidgets('Router mengarahkan ke /login saat belum login',

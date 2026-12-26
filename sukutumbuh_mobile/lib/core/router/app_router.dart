@@ -7,6 +7,12 @@ import '../../features/auth/screens/login_screen.dart';
 import '../../features/auth/screens/register_screen.dart';
 import '../../features/home/screens/home_screen.dart';
 import '../../features/profile/screens/profile_screen.dart';
+import '../../features/savings/screens/savings_screen.dart';
+import '../../features/shell/screens/main_shell_screen.dart';
+import '../../features/statistics/screens/statistics_screen.dart';
+import '../../features/transactions/models/transaction.dart';
+import '../../features/transactions/screens/transaction_form_screen.dart';
+import '../../features/transactions/screens/transactions_screen.dart';
 
 const Set<String> _publicRoutes = {
   '/login',
@@ -44,13 +50,62 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/forgot-password',
         builder: (context, state) => const ForgotPasswordScreen(),
       ),
-      GoRoute(
-        path: '/',
-        builder: (context, state) => const HomeScreen(),
+      StatefulShellRoute.indexedStack(
+        builder: (context, state, navigationShell) =>
+            MainShellScreen(navigationShell: navigationShell),
+        branches: [
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/',
+                builder: (context, state) => const HomeScreen(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/riwayat',
+                builder: (context, state) => const TransactionsScreen(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/catat',
+                builder: (context, state) => const TransactionFormScreen(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/statistik',
+                builder: (context, state) => const StatisticsScreen(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/nabung',
+                builder: (context, state) => const SavingsScreen(),
+              ),
+            ],
+          ),
+        ],
       ),
       GoRoute(
         path: '/profile',
         builder: (context, state) => const ProfileScreen(),
+      ),
+      GoRoute(
+        path: '/transactions/edit',
+        builder: (context, state) {
+          final tx = state.extra as TransactionItem?;
+          return TransactionFormScreen(initialTransaction: tx);
+        },
       ),
     ],
   );

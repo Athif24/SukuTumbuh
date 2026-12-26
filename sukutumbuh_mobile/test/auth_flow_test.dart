@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:sukutumbuh_mobile/features/transactions/models/transaction.dart';
 import 'package:sukutumbuh_mobile/shared/widgets/app_button.dart';
 import 'package:sukutumbuh_mobile/shared/widgets/app_text_field.dart';
 
@@ -25,10 +26,12 @@ String location(WidgetTester tester) =>
 void main() {
   late FakeAuthGateway auth;
   late FakeProfileApi api;
+  late FakeTransactionsApi txApi;
 
   setUp(() {
     auth = FakeAuthGateway();
     api = FakeProfileApi(auth);
+    txApi = FakeTransactionsApi(auth);
   });
 
   tearDown(() async {
@@ -40,7 +43,7 @@ void main() {
       () {
     testWidgets('Urutan daftar selesai dan Beranda menampilkan nama terbaru',
         (tester) async {
-      await tester.pumpWidget(buildTestApp(auth, api));
+      await tester.pumpWidget(buildTestApp(auth, api, txApi));
       await settle(tester);
       await tester.tap(find.text('Belum punya akun? Daftar'));
       await settle(tester);
@@ -66,7 +69,7 @@ void main() {
       await settle(tester);
 
       expect(location(tester), '/');
-      expect(find.text('Halo, Dewi!'), findsOneWidget);
+      expect(find.text('Saldo tersedia'), findsOneWidget);
       expect(auth.calls, ['register']);
       expect(auth.currentFakeUser!.calls, [
         'updateDisplayName:Dewi',
@@ -82,7 +85,7 @@ void main() {
 
   group('Revisi 2 — Hapus Akun tanpa GET /me setelah DELETE /me', () {
     Future<void> openDeleteDialog(WidgetTester tester) async {
-      await tester.tap(find.widgetWithText(AppButton, 'Lihat Profil'));
+      await tester.tap(find.byTooltip('Profil'));
       await settle(tester);
       await tester.tap(find.widgetWithText(AppButton, 'Hapus Akun'));
       await settle(tester);
@@ -94,7 +97,7 @@ void main() {
     testWidgets('DELETE /me gagal dihapus dari Firebase -> pesan jelas, tanpa GET /me',
         (tester) async {
       await auth.signInAs('uid-1', name: 'Andi');
-      await tester.pumpWidget(buildTestApp(auth, api));
+      await tester.pumpWidget(buildTestApp(auth, api, txApi));
       await settle(tester);
 
       auth.currentFakeUser!
@@ -117,7 +120,7 @@ void main() {
     testWidgets('requires-recent-login -> pesan jelas, tanpa GET /me',
         (tester) async {
       await auth.signInAs('uid-1', name: 'Andi');
-      await tester.pumpWidget(buildTestApp(auth, api));
+      await tester.pumpWidget(buildTestApp(auth, api, txApi));
       await settle(tester);
 
       auth.currentFakeUser!
@@ -137,7 +140,7 @@ void main() {
     testWidgets('Hapus akun berhasil -> langsung ke /login tanpa GET /me',
         (tester) async {
       await auth.signInAs('uid-1', name: 'Andi');
-      await tester.pumpWidget(buildTestApp(auth, api));
+      await tester.pumpWidget(buildTestApp(auth, api, txApi));
       await settle(tester);
       api.calls.clear();
       final user = auth.currentFakeUser!;
@@ -155,18 +158,38 @@ void main() {
     testWidgets('Data pengguna lama tidak ditampilkan setelah ganti akun',
         (tester) async {
       await auth.signInAs('uid-1', name: 'Andi');
-      await tester.pumpWidget(buildTestApp(auth, api));
+      txApi.seed('uid-1', [
+        TransactionItem(
+          id: 'old-1',
+          type: TransactionType.expense,
+          amount: 12000,
+          description: 'Kopi lama',
+          date: '2026-12-24',
+          createdAt: DateTime(2026, 12, 24),
+        ),
+      ]);
+      await tester.pumpWidget(buildTestApp(auth, api, txApi));
       await settle(tester);
-      expect(find.text('Halo, Andi!'), findsOneWidget);
+      expect(find.text('Kopi lama'), findsOneWidget);
 
+      txApi.seed('uid-2', [
+        TransactionItem(
+          id: 'new-1',
+          type: TransactionType.income,
+          amount: 50000,
+          description: 'Teh baru',
+          date: '2026-12-25',
+          createdAt: DateTime(2026, 12, 25),
+        ),
+      ]);
       api.calls.clear();
       await auth.signInAs('uid-2', name: 'Budi');
 
       await tester.pump(const Duration(milliseconds: 16));
-      expect(find.text('Halo, Andi!'), findsNothing);
+      expect(find.text('Kopi lama'), findsNothing);
 
       await settle(tester);
-      expect(find.text('Halo, Budi!'), findsOneWidget);
+      expect(find.text('Teh baru'), findsOneWidget);
       expect(api.calls, ['GET /me']);
     });
   });
@@ -174,7 +197,7 @@ void main() {
   group('Validasi, error Indonesia, dan loading', () {
     testWidgets('Validasi form Masuk menampilkan pesan Indonesia',
         (tester) async {
-      await tester.pumpWidget(buildTestApp(auth, api));
+      await tester.pumpWidget(buildTestApp(auth, api, txApi));
       await settle(tester);
       await tester.tap(find.widgetWithText(AppButton, 'Masuk'));
       await settle(tester);
@@ -194,7 +217,7 @@ void main() {
     testWidgets('Error login ditampilkan dalam Bahasa Indonesia',
         (tester) async {
       auth.signInErrorCode = 'wrong-password';
-      await tester.pumpWidget(buildTestApp(auth, api));
+      await tester.pumpWidget(buildTestApp(auth, api, txApi));
       await settle(tester);
 
       await tester.enterText(field('Email'), 'andi@example.com');
@@ -209,7 +232,7 @@ void main() {
     testWidgets('Lupa Sandi memakai pesan netral walau email tidak terdaftar',
         (tester) async {
       auth.sendResetErrorCode = 'user-not-found';
-      await tester.pumpWidget(buildTestApp(auth, api));
+      await tester.pumpWidget(buildTestApp(auth, api, txApi));
       await settle(tester);
       await tester.tap(find.text('Lupa sandi?'));
       await settle(tester);
@@ -228,9 +251,9 @@ void main() {
     testWidgets('Ubah nama di Profil memperbarui DB dan klaim Firebase',
         (tester) async {
       await auth.signInAs('uid-1', name: 'Andi');
-      await tester.pumpWidget(buildTestApp(auth, api));
+      await tester.pumpWidget(buildTestApp(auth, api, txApi));
       await settle(tester);
-      await tester.tap(find.widgetWithText(AppButton, 'Lihat Profil'));
+      await tester.tap(find.byTooltip('Profil'));
       await settle(tester);
 
       await tester.enterText(field('Nama'), 'Andi Baru');

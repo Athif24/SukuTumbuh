@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/theme/app_colors.dart';
 
@@ -14,6 +15,12 @@ class AppTextField extends StatefulWidget {
     this.textInputAction,
     this.enabled = true,
     this.prefixIcon,
+    this.suffixIcon,
+    this.inputFormatters,
+    this.maxLength,
+    this.readOnly = false,
+    this.onTap,
+    this.maxLines = 1,
   });
 
   final TextEditingController controller;
@@ -25,6 +32,12 @@ class AppTextField extends StatefulWidget {
   final TextInputAction? textInputAction;
   final bool enabled;
   final IconData? prefixIcon;
+  final Widget? suffixIcon;
+  final List<TextInputFormatter>? inputFormatters;
+  final int? maxLength;
+  final bool readOnly;
+  final VoidCallback? onTap;
+  final int maxLines;
 
   @override
   State<AppTextField> createState() => _AppTextFieldState();
@@ -44,6 +57,11 @@ class _AppTextFieldState extends State<AppTextField> {
       keyboardType: widget.keyboardType,
       textInputAction: widget.textInputAction,
       enabled: widget.enabled,
+      inputFormatters: widget.inputFormatters,
+      maxLength: widget.maxLength,
+      readOnly: widget.readOnly,
+      onTap: widget.onTap,
+      maxLines: widget.maxLines,
       style: const TextStyle(color: AppColors.border),
       decoration: InputDecoration(
         labelText: widget.label,
@@ -60,7 +78,7 @@ class _AppTextFieldState extends State<AppTextField> {
                 ),
                 tooltip: obscure ? 'Tampilkan sandi' : 'Sembunyikan sandi',
               )
-            : null,
+            : widget.suffixIcon,
       ),
     );
   }

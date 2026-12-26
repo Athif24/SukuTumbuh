@@ -1,8 +1,13 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:sukutumbuh_mobile/features/auth/data/auth_gateway.dart';
 import 'package:sukutumbuh_mobile/features/home/data/profile_api.dart';
 import 'package:sukutumbuh_mobile/features/home/models/profile.dart';
+import 'package:sukutumbuh_mobile/features/transactions/data/transactions_api.dart';
+import 'package:sukutumbuh_mobile/features/transactions/models/transaction.dart';
+import 'package:sukutumbuh_mobile/features/transactions/models/transaction_page.dart';
+import 'package:sukutumbuh_mobile/features/transactions/models/transaction_summary.dart';
 
 class FakeAuthUser implements AppAuthUser {
   FakeAuthUser(this.uid, {this.email, this.displayName});
@@ -194,5 +199,163 @@ class FakeProfileApi implements ProfileApi {
     }
     final user = _auth.currentFakeUser;
     if (user != null) profiles.remove(user.uid);
+  }
+}
+
+class FakeTransactionsApi implements TransactionsApi {
+  FakeTransactionsApi(this._auth);
+
+  final FakeAuthGateway _auth;
+  final List<String> calls = [];
+  final Map<String, List<TransactionItem>> _itemsByUid = {};
+  int _sequence = 0;
+
+  String? getSummaryErrorCode;
+  String? listErrorCode;
+  String? createErrorCode;
+  String? updateErrorCode;
+  String? deleteErrorCode;
+  Completer<void>? createGate;
+
+  String get _uid {
+    final user = _auth.currentFakeUser;
+    if (user == null) throw const BackendFailure(401);
+    return user.uid;
+  }
+
+  List<TransactionItem> _items(String uid) =>
+      _itemsByUid.putIfAbsent(uid, () => []);
+
+  void seed(String uid, List<TransactionItem> items) {
+    _itemsByUid[uid] = List<TransactionItem>.from(items);
+  }
+
+  List<TransactionItem> _sorted(String uid, TransactionType? type) {
+    final list = _items(uid).where((e) => type == null || e.type == type).toList();
+    list.sort((a, b) {
+      final dateCmp = b.date.compareTo(a.date);
+      if (dateCmp != 0) return dateCmp;
+      final createdCmp = b.createdAt.compareTo(a.createdAt);
+      if (createdCmp != 0) return createdCmp;
+      return b.id.compareTo(a.id);
+    });
+    return list;
+  }
+
+  @override
+  Future<TransactionSummary> getSummary() async {
+    calls.add('GET /transactions/summary');
+    if (getSummaryErrorCode != null) {
+      throw BackendFailure(int.tryParse(getSummaryErrorCode!));
+    }
+    final uid = _uid;
+    var income = 0;
+    var expense = 0;
+    for (final item in _items(uid)) {
+      if (item.isIncome) {
+        income += item.amount;
+      } else {
+        expense += item.amount;
+      }
+    }
+    return TransactionSummary(
+      totalIncome: income,
+      totalExpense: expense,
+      balance: income - expense,
+    );
+  }
+
+  @override
+  Future<TransactionPage> listTransactions({
+    TransactionType? type,
+    int limit = 20,
+    String? cursor,
+  }) async {
+    calls.add(
+      'GET /transactions?type=${type?.apiValue ?? 'all'}&limit=$limit'
+      '${cursor == null ? '' : '&cursor=$cursor'}',
+    );
+    if (listErrorCode != null) {
+      throw BackendFailure(int.tryParse(listErrorCode!));
+    }
+    final uid = _uid;
+    final all = _sorted(uid, type);
+    var start = 0;
+    if (cursor != null) {
+      start = int.tryParse(utf8.decode(base64Url.decode(cursor))) ?? 0;
+    }
+    final end = (start + limit).clamp(0, all.length);
+    final page = start >= all.length
+        ? <TransactionItem>[]
+        : all.sublist(start, end);
+    final next = end < all.length
+        ? base64Url.encode(utf8.encode('$end'))
+        : null;
+    return TransactionPage(items: page, nextCursor: next);
+  }
+
+  @override
+  Future<TransactionItem> createTransaction({
+    required TransactionType type,
+    required int amount,
+    required String description,
+    required String date,
+  }) async {
+    calls.add('POST /transactions');
+    if (createGate != null) await createGate!.future;
+    if (createErrorCode != null) {
+      throw BackendFailure(int.tryParse(createErrorCode!));
+    }
+    final uid = _uid;
+    final item = TransactionItem(
+      id: 'tx-${++_sequence}',
+      type: type,
+      amount: amount,
+      description: description,
+      date: date,
+      createdAt: DateTime.now().add(Duration(microseconds: _sequence)),
+    );
+    _items(uid).add(item);
+    return item;
+  }
+
+  @override
+  Future<TransactionItem> updateTransaction({
+    required String id,
+    TransactionType? type,
+    int? amount,
+    String? description,
+    String? date,
+  }) async {
+    calls.add('PATCH /transactions/$id');
+    if (updateErrorCode != null) {
+      throw BackendFailure(int.tryParse(updateErrorCode!));
+    }
+    final list = _items(_uid);
+    final index = list.indexWhere((e) => e.id == id);
+    if (index < 0) throw const BackendFailure(404);
+    final old = list[index];
+    final updated = TransactionItem(
+      id: old.id,
+      type: type ?? old.type,
+      amount: amount ?? old.amount,
+      description: description ?? old.description,
+      date: date ?? old.date,
+      createdAt: old.createdAt,
+    );
+    list[index] = updated;
+    return updated;
+  }
+
+  @override
+  Future<void> deleteTransaction(String id) async {
+    calls.add('DELETE /transactions/$id');
+    if (deleteErrorCode != null) {
+      throw BackendFailure(int.tryParse(deleteErrorCode!));
+    }
+    final list = _items(_uid);
+    final index = list.indexWhere((e) => e.id == id);
+    if (index < 0) throw const BackendFailure(404);
+    list.removeAt(index);
   }
 }

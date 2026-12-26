@@ -5,7 +5,7 @@ import '../../features/auth/data/auth_gateway.dart';
 abstract final class DioClient {
   static String get baseUrl => const String.fromEnvironment(
         'API_BASE_URL',
-        defaultValue: 'http://10.0.2.2:3000',
+        defaultValue: 'https://suku-tumbuh.vercel.app',
       );
 
   static Dio create(AuthGateway auth) {
