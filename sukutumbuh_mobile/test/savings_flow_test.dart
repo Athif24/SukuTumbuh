@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sukutumbuh_mobile/features/savings/models/savings_entry.dart';
 import 'package:sukutumbuh_mobile/features/savings/models/savings_target.dart';
+import 'package:sukutumbuh_mobile/features/savings/providers/savings_providers.dart';
+import 'package:sukutumbuh_mobile/features/savings/screens/savings_target_detail_screen.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/transaction.dart';
 import 'package:sukutumbuh_mobile/shared/widgets/app_button.dart';
 import 'package:sukutumbuh_mobile/shared/widgets/app_text_field.dart';
@@ -313,5 +316,27 @@ void main() {
     expect(savedTarget.name, 'Laptop');
     expect(savingsApi.entriesOf('uid-1', savedTarget.id), hasLength(1));
     expect(savingsApi.savedAmountOf('uid-1', savedTarget.id), 150000);
+  });
+
+  testWidgets('Detail target yang sudah tidak ada menampilkan '
+      '"Target tidak ditemukan"', (tester) async {
+    txApi.seed('uid-1', [income(1000000)]);
+    savingsApi.seedTarget('uid-1', target('t-1', 'Liburan', 1000000));
+    await auth.signInAs('uid-1', name: 'Andi');
+    await pumpApp(tester);
+
+    await openTab(tester, 'Nabung');
+    await tester.tap(find.text('Liburan').first);
+    await settleRoute(tester);
+    expect(find.text('Terkumpul'), findsOneWidget);
+
+    // Target dihapus dari server (mis. perangkat lain), lalu layar dimuat ulang.
+    await savingsApi.deleteTarget('t-1');
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(SavingsTargetDetailScreen)),
+    );
+    await container.read(savingsViewControllerProvider.notifier).load(force: true);
+    await settleRoute(tester);
+    expect(find.text('Target tidak ditemukan'), findsOneWidget);
   });
 }

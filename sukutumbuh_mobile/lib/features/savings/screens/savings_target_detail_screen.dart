@@ -33,9 +33,12 @@ class _SavingsTargetDetailScreenState
     super.initState();
     _scrollController.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        ref.read(savingsViewControllerProvider.notifier).loadEntries(widget.targetId);
+      if (!mounted) return;
+      final controller = ref.read(savingsViewControllerProvider.notifier);
+      if (!ref.read(savingsViewControllerProvider).hasLoaded) {
+        controller.load();
       }
+      controller.loadEntries(widget.targetId);
     });
   }
 
@@ -223,8 +226,12 @@ class _SavingsTargetDetailScreenState
         ],
       ),
       body: target == null
-          ? const SafeArea(
-              child: Center(child: CircularProgressIndicator()),
+          ? SafeArea(
+              child: Center(
+                child: viewState.hasLoaded || viewState.error != null
+                    ? const Text('Target tidak ditemukan')
+                    : const CircularProgressIndicator(),
+              ),
             )
           : SafeArea(
               child: RefreshIndicator(

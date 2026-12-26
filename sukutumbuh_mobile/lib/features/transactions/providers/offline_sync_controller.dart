@@ -325,11 +325,24 @@ class OfflineSyncController extends Notifier<void> {
 
         try {
           if (inFlight.operation == SavingsOperation.createTarget) {
-            await savingsApi.createTarget(
+            final serverTarget = await savingsApi.createTarget(
               name: inFlight.name,
               targetAmount: inFlight.targetAmount,
               id: inFlight.id,
             );
+            if (!_isCurrent(uid, generation)) return;
+            // Replay POST (UUID sama) bisa mengembalikan target lama milik
+            // sendiri yang nama/nominalnya sudah diubah secara lokal.
+            // Jangan buang perubahan pengguna — kirim PATCH dengan isi lokal.
+            if (serverTarget.name != inFlight.name ||
+                serverTarget.targetAmount != inFlight.targetAmount) {
+              await savingsApi.updateTarget(
+                inFlight.id,
+                name: inFlight.name,
+                targetAmount: inFlight.targetAmount,
+              );
+              if (!_isCurrent(uid, generation)) return;
+            }
             sentTargetThisRun = true;
           } else {
             await savingsApi.createEntry(
@@ -372,14 +385,19 @@ class OfflineSyncController extends Notifier<void> {
               waitingForQueuedTarget = true;
               continue;
             }
-            await store.markSavingsFailed(
+            // Target tidak ada di server maupun di antrean: entri yatim tak
+            // punya arti lagi. Keluarkan dari antrean (bukan Gagal) dan beri
+            // tahu pengguna, tanpa menahan antrean lain.
+            await store.removeQueuedSavings(
               uid,
               inFlight.id,
               expectedRevision: revision,
-              kind: SavingsFailureCode.targetDeleted,
-              reason: 'Target sudah dihapus di server',
             );
             _bumpQueue();
+            savingsRefreshRequested = true;
+            ref.read(savingsSyncNoticeProvider.notifier).set(
+                  'Target sudah dihapus; entri dibuang dari antrean',
+                );
             continue;
           }
           final kind = switch (e.statusCode) {

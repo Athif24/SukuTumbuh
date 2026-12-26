@@ -6,6 +6,7 @@ import 'package:sukutumbuh_mobile/features/auth/providers/auth_providers.dart';
 import 'package:sukutumbuh_mobile/features/savings/models/queued_savings.dart';
 import 'package:sukutumbuh_mobile/features/savings/models/savings_entry.dart';
 import 'package:sukutumbuh_mobile/features/savings/providers/savings_providers.dart';
+import 'package:sukutumbuh_mobile/features/savings/models/savings_target.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/queued_transaction.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/transaction_summary.dart';
 import 'package:sukutumbuh_mobile/features/transactions/providers/offline_sync_controller.dart';
@@ -542,6 +543,290 @@ void main() {
       );
       expect(h.api.targetsOf(uidA), isEmpty);
       expect(await h.store.readSavingsPendingDelete(uidA), isEmpty);
+    });
+
+    test('Replay createTarget dengan nama/nominal berbeda → PATCH dengan isi '
+        'lokal sebelum dikonfirmasi', () async {
+      await signIn();
+      goOffline();
+      await h.flush();
+
+      // Server sudah punya target dengan UUID yang sama (POST replay) tetapi
+      // nama/nominal lama.
+      const id = 'target-replay';
+      h.api.seedTarget(
+        uidA,
+        SavingsTarget(
+          id: id,
+          name: 'Lama',
+          targetAmount: 50000,
+          savedAmount: 0,
+          createdAt: DateTime(2026, 12, 26),
+        ),
+      );
+      h.store.seedSavings(queuedSavings(
+        id,
+        operation: SavingsOperation.createTarget,
+        targetId: id,
+        payload: <String, dynamic>{'name': 'Baru', 'targetAmount': 90000},
+      ));
+      h.container.read(queueRevisionProvider.notifier).bump();
+
+      h.api.calls.clear();
+      await goOnline();
+      expect(h.api.calls, contains('POST /savings/targets'));
+      expect(h.api.calls, contains('PATCH /savings/targets/$id'));
+      expect(h.api.targetsOf(uidA).single.name, 'Baru');
+      expect(h.api.targetsOf(uidA).single.targetAmount, 90000);
+      expect(await h.store.readSavingsQueue(uidA), isEmpty);
+    });
+
+    test('Kegagalan PATCH setelah replay createTarget mengikuti kontrak antrean',
+        () async {
+      await signIn();
+      goOffline();
+      await h.flush();
+
+      const id = 'target-patch-gagal';
+      h.api.seedTarget(
+        uidA,
+        SavingsTarget(
+          id: id,
+          name: 'Lama',
+          targetAmount: 50000,
+          savedAmount: 0,
+          createdAt: DateTime(2026, 12, 26),
+        ),
+      );
+      h.store.seedSavings(queuedSavings(
+        id,
+        operation: SavingsOperation.createTarget,
+        targetId: id,
+        payload: <String, dynamic>{'name': 'Baru', 'targetAmount': 90000},
+      ));
+      h.container.read(queueRevisionProvider.notifier).bump();
+      h.api.failureFor = (call, _) => call == 'PATCH /savings/targets'
+          ? const BackendFailure(409, 'ID_CONFLICT', 'Conflict')
+          : null;
+
+      await goOnline();
+      final failed = await h.store.getQueuedSavings(uidA, id);
+      expect(failed!.status, QueueStatus.failed);
+      expect(failed.failureCode, SavingsFailureCode.idConflict);
+      expect(failed.attempted, isTrue);
+      expect(h.api.targetsOf(uidA).single.name, 'Lama');
+
+      // Retryable (503) → kembali pending dengan attempted=true, PATCH diulang.
+      h.api.failureFor = (call, _) => call == 'PATCH /savings/targets'
+          ? const BackendFailure(503)
+          : null;
+      await h.container.read(savingsQueueControllerProvider.notifier)
+          .updateQueuedTarget(id, name: 'Baru', targetAmount: 90000);
+      await h.flush();
+      final pending = await h.store.getQueuedSavings(uidA, id);
+      expect(pending!.status, QueueStatus.pending);
+      expect(pending.attempted, isTrue);
+
+      h.api.failureFor = null;
+      goOffline();
+      await h.flush();
+      await goOnline();
+      expect(await h.store.readSavingsQueue(uidA), isEmpty);
+      expect(h.api.targetsOf(uidA).single.name, 'Baru');
+      expect(h.api.targetsOf(uidA).single.targetAmount, 90000);
+    });
+
+    test('Hapus target server & discardFailed target membuang entry antrean '
+        'yatim', () async {
+      await signIn();
+      final serverTarget = await h.api.createTarget(
+        name: 'Server',
+        targetAmount: 100000,
+      );
+      goOffline();
+      await h.flush();
+
+      final controller = h.container.read(savingsQueueControllerProvider.notifier);
+      await controller.createEntry(
+        targetId: serverTarget.id,
+        type: SavingsEntryType.deposit,
+        amount: 10000,
+        note: '',
+        date: '2026-12-26',
+      );
+      await controller.createEntry(
+        targetId: serverTarget.id,
+        type: SavingsEntryType.deposit,
+        amount: 20000,
+        note: '',
+        date: '2026-12-26',
+      );
+
+      // Target Gagal di antrean ikut dibuang beserta entry-nya.
+      h.store.seedSavings(queuedSavings(
+        'failed-target',
+        operation: SavingsOperation.createTarget,
+        targetId: 'failed-target',
+        payload: <String, dynamic>{'name': 'Gagal', 'targetAmount': 70000},
+        status: QueueStatus.failed,
+        attempted: true,
+      ));
+      await controller.createEntry(
+        targetId: 'failed-target',
+        type: SavingsEntryType.deposit,
+        amount: 5000,
+        note: '',
+        date: '2026-12-26',
+      );
+      await controller.discardFailed('failed-target');
+      final afterDiscard = await h.store.readSavingsQueue(uidA);
+      expect(afterDiscard.where((e) => e.targetId == 'failed-target'), isEmpty);
+      expect(afterDiscard, hasLength(2));
+
+      // Target server dihapus online → seluruh entry antrean miliknya ikut
+      // dibuang, tidak ada POST entry yatim saat sinkronisasi berikutnya.
+      h.api.calls.clear();
+      await controller.deleteTarget(serverTarget.id);
+      await h.flush();
+      expect(
+        h.api.calls,
+        contains('DELETE /savings/targets/${serverTarget.id}'),
+      );
+      expect(
+        h.api.calls.where((c) => c.startsWith('POST /savings/targets/')
+            && c.endsWith('/entries')),
+        isEmpty,
+      );
+      expect(await h.store.readSavingsQueue(uidA), isEmpty);
+      expect(h.api.targetsOf(uidA), isEmpty);
+    });
+
+    test('POST entry 404 tanpa target di antrean → dibuang dari antrean '
+        '(bukan Gagal) + notice, antrean lain tetap jalan', () async {
+      await signIn();
+      goOffline();
+      await h.flush();
+
+      await h.store.enqueueSavings(
+        uid: uidA,
+        id: 'orphan-entry',
+        operation: SavingsOperation.createEntry,
+        targetId: 'target-hilang',
+        entryId: 'orphan-entry',
+        payload: <String, dynamic>{
+          'type': 'deposit',
+          'amount': 10000,
+          'note': '',
+          'date': '2026-12-26',
+        },
+        now: DateTime(2026, 12, 26),
+      );
+      final controller = h.container.read(savingsQueueControllerProvider.notifier);
+      final newTargetId = await controller.createTarget(
+        name: 'Baru',
+        targetAmount: 100000,
+      );
+      await controller.createEntry(
+        targetId: newTargetId,
+        type: SavingsEntryType.deposit,
+        amount: 15000,
+        note: '',
+        date: '2026-12-26',
+      );
+      h.container.read(savingsSyncNoticeProvider.notifier).clear();
+
+      await goOnline();
+      expect(await h.store.getQueuedSavings(uidA, 'orphan-entry'), isNull);
+      expect(h.container.read(savingsSyncNoticeProvider),
+          contains('Target sudah dihapus'));
+      expect(await h.store.readSavingsQueue(uidA), isEmpty);
+      expect(h.api.targetsOf(uidA), hasLength(1));
+      expect(h.api.savedAmountOf(uidA, newTargetId), 15000);
+    });
+
+    test('Halaman riwayat tambahan dibersihkan saat hapus entri dan nextCursor '
+        'konsisten setelah recompute', () async {
+      await signIn();
+      const targetId = 't-page';
+      h.api.seedTarget(
+        uidA,
+        SavingsTarget(
+          id: targetId,
+          name: 'Banyak',
+          targetAmount: 1000000,
+          savedAmount: 0,
+          createdAt: DateTime(2026, 12, 26),
+        ),
+      );
+      for (var i = 0; i < 25; i++) {
+        h.api.seedEntry(
+          uidA,
+          SavingsEntry(
+            id: 'e-${i.toString().padLeft(2, '0')}',
+            targetId: targetId,
+            type: SavingsEntryType.deposit,
+            amount: 1000,
+            note: 'Entri $i',
+            date: '2026-12-26',
+            createdAt: DateTime(2026, 12, 26, 10, i),
+          ),
+        );
+      }
+
+      final view = h.container.read(savingsViewControllerProvider.notifier);
+      await view.load(force: true);
+      await h.flush();
+      expect(
+        h.container.read(savingsViewControllerProvider)
+            .entriesByTarget[targetId]!.items,
+        hasLength(20),
+      );
+      expect(
+        h.container.read(savingsViewControllerProvider)
+            .entriesByTarget[targetId]!.hasMore,
+        isTrue,
+      );
+
+      await view.loadMoreEntries(targetId);
+      await h.flush();
+      expect(
+        h.container.read(savingsViewControllerProvider)
+            .entriesByTarget[targetId]!.items,
+        hasLength(25),
+      );
+      expect(
+        h.container.read(savingsViewControllerProvider)
+            .entriesByTarget[targetId]!.hasMore,
+        isFalse,
+      );
+
+      // Recompute (mis. akibat perubahan antrean) tidak boleh mengembalikan
+      // nextCursor ke halaman pertama.
+      h.container.read(queueRevisionProvider.notifier).bump();
+      await h.flush();
+      expect(
+        h.container.read(savingsViewControllerProvider)
+            .entriesByTarget[targetId]!.hasMore,
+        isFalse,
+      );
+
+      final callsBeforeDelete = h.api.calls.length;
+      await h.container
+          .read(savingsQueueControllerProvider.notifier)
+          .deleteEntry('e-24');
+      await h.flush();
+      final afterDelete = h.container
+          .read(savingsViewControllerProvider)
+          .entriesByTarget[targetId]!;
+      expect(afterDelete.items, hasLength(24));
+      expect(afterDelete.items.any((e) => e.id == 'e-24'), isFalse);
+      expect(afterDelete.hasMore, isFalse);
+      expect(
+        h.api.calls.skip(callsBeforeDelete).where(
+              (c) => c.contains('&cursor='),
+            ),
+        isEmpty,
+      );
     });
   });
 }

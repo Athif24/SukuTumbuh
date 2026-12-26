@@ -14,6 +14,21 @@ import '../models/savings_entry.dart';
 import '../models/savings_entry_page.dart';
 import '../models/savings_target.dart';
 
+/// ID entri/target yang sudah dihapus dari server. Dipakai untuk membersihkan
+/// halaman riwayat tambahan di [SavingsViewController] tanpa menginisialisasi
+/// controller tampilan dari jalur antrean.
+class SavingsCacheEvictionNotifier extends Notifier<Set<String>> {
+  @override
+  Set<String> build() => const <String>{};
+
+  void evict(String id) => state = {...state, id};
+}
+
+final savingsCacheEvictionProvider =
+    NotifierProvider<SavingsCacheEvictionNotifier, Set<String>>(
+  SavingsCacheEvictionNotifier.new,
+);
+
 class SavingsQueueController extends Notifier<void> {
   @override
   void build() {}
@@ -30,6 +45,32 @@ class SavingsQueueController extends Notifier<void> {
   }
 
   void _bumpQueue() => ref.read(queueRevisionProvider.notifier).bump();
+
+  void _evictFromCache(String id) =>
+      ref.read(savingsCacheEvictionProvider.notifier).evict(id);
+
+  /// Membuang seluruh item antrean entri (setor/tarik/hapus entri) milik satu
+  /// target. Dipakai setelah target dihapus di server atau antrean target Gagal
+  /// dibuang, agar tidak ada entri yatim yang terkirim kemudian.
+  Future<void> _dropQueuedEntries(String uid, String targetId) async {
+    final store = ref.read(offlineStoreProvider);
+    final children = await store.readSavingsQueue(
+      uid,
+      includePendingDelete: true,
+    );
+    for (final child in children) {
+      if (child.targetId != targetId ||
+          (child.operation != SavingsOperation.createEntry &&
+              child.operation != SavingsOperation.deleteEntry)) {
+        continue;
+      }
+      await store.removeQueuedSavings(
+        uid,
+        child.id,
+        expectedRevision: child.revision,
+      );
+    }
+  }
 
   /// Menambah target baru ke antrean tabungan. Saat online langsung dikirim
   /// oleh sinkronisasi; saat offline tetap tersimpan dengan UUID buatan client.
@@ -109,12 +150,22 @@ class SavingsQueueController extends Notifier<void> {
         expectedRevision: item.revision,
       );
       if (result == null) throw const QueueBusyFailure();
-      // Entri yang belum terkirim tak punya arti lagi setelah target dibuang.
+      // Entri yang belum terkirim tak punya arti lagi setelah target dibuang:
+      // createEntry yang sudah attempted tetap butuh DELETE ke server,
+      // sedangkan permintaan hapus entri lain cukup dibuang lokal.
       final children = await store.readSavingsQueue(uid,
           includePendingDelete: true);
       for (final child in children) {
-        if (child.targetId != id ||
-            child.isPendingDelete ||
+        if (child.targetId != id) continue;
+        if (child.operation == SavingsOperation.deleteEntry) {
+          await store.removeQueuedSavings(
+            uid,
+            child.id,
+            expectedRevision: child.revision,
+          );
+          continue;
+        }
+        if (child.isPendingDelete ||
             child.operation != SavingsOperation.createEntry) {
           continue;
         }
@@ -124,12 +175,17 @@ class SavingsQueueController extends Notifier<void> {
           expectedRevision: child.revision,
         );
       }
+      _evictFromCache(id);
       _bumpQueue();
       _triggerSync();
       return;
     }
 
     await ref.read(savingsApiProvider).deleteTarget(id);
+    // DELETE server meng-cascade seluruh entri target itu: buang entri antrean
+    // yatim agar tidak dikirim setelah targetnya hilang.
+    await _dropQueuedEntries(uid, id);
+    _evictFromCache(id);
     _bumpQueue();
     _triggerSync(forceRefresh: true);
   }
@@ -183,12 +239,14 @@ class SavingsQueueController extends Notifier<void> {
         expectedRevision: item.revision,
       );
       if (result == null) throw const QueueBusyFailure();
+      _evictFromCache(id);
       _bumpQueue();
       _triggerSync();
       return;
     }
 
     await ref.read(savingsApiProvider).deleteEntry(id);
+    _evictFromCache(id);
     _bumpQueue();
     _triggerSync(forceRefresh: true);
   }
@@ -202,6 +260,10 @@ class SavingsQueueController extends Notifier<void> {
     final item = await store.getQueuedSavings(uid, id);
     if (item == null || item.status != QueueStatus.failed) return;
     await store.removeQueuedSavings(uid, id, expectedRevision: item.revision);
+    if (item.operation == SavingsOperation.createTarget) {
+      await _dropQueuedEntries(uid, id);
+    }
+    _evictFromCache(id);
     _bumpQueue();
   }
 }
@@ -355,6 +417,7 @@ class SavingsViewController extends Notifier<SavingsViewState> {
   String? _loadedUid;
   int _generation = 0;
   final Map<String, List<SavingsEntry>> _extraPages = {};
+  final Map<String, String?> _extraCursors = {};
 
   @override
   SavingsViewState build() {
@@ -370,19 +433,46 @@ class SavingsViewController extends Notifier<SavingsViewState> {
       queueRevisionProvider,
       (_, _) => Future.microtask(() => _recompute()),
     );
+    final evictionSub = ref.listen<Set<String>>(
+      savingsCacheEvictionProvider,
+      (_, next) {
+        if (next.isEmpty) return;
+        Future.microtask(() => _applyEvictions(next));
+      },
+    );
     ref.onDispose(() {
       authSub.close();
       queueSub.close();
+      evictionSub.close();
     });
     return const SavingsViewState();
   }
 
   String? get _uid => ref.read(authGatewayProvider).currentUser?.uid;
 
+  /// Mengeluarkan entri/target yang sudah dihapus dari halaman riwayat tambahan
+  /// yang di-cache di memori.
+  Future<void> _applyEvictions(Set<String> ids) async {
+    var changed = false;
+    for (final id in ids) {
+      if (_extraPages.remove(id) != null) changed = true;
+      if (_extraCursors.remove(id) != null) changed = true;
+      for (final page in _extraPages.entries.toList()) {
+        final remaining = page.value.where((e) => e.id != id).toList();
+        if (remaining.length != page.value.length) {
+          _extraPages[page.key] = remaining;
+          changed = true;
+        }
+      }
+    }
+    if (changed) await _recompute();
+  }
+
   Future<void> _handleAuthChanged(String? uid) async {
     _generation++;
     _loadedUid = null;
     _extraPages.clear();
+    _extraCursors.clear();
     state = const SavingsViewState();
     if (uid != null) await load();
   }
@@ -399,12 +489,16 @@ class SavingsViewController extends Notifier<SavingsViewState> {
       _generation++;
       _loadedUid = null;
       _extraPages.clear();
+      _extraCursors.clear();
       state = const SavingsViewState();
       return;
     }
     if (!force && _loadedUid == uid && state.hasLoaded) return;
     final generation = ++_generation;
-    if (force) _extraPages.clear();
+    if (force) {
+      _extraPages.clear();
+      _extraCursors.clear();
+    }
     state = state.copyWith(isLoading: true, clearError: true);
 
     final data = await readOfflineView(ref, uid);
@@ -569,9 +663,12 @@ class SavingsViewController extends Notifier<SavingsViewState> {
       if (createdCmp != 0) return createdCmp;
       return b.id.compareTo(a.id);
     });
+    final nextCursor = _extraCursors.containsKey(targetId)
+        ? _extraCursors[targetId]
+        : cachedPage?.nextCursor;
     return SavingsEntriesState(
       items: views,
-      nextCursor: cachedPage?.nextCursor,
+      nextCursor: nextCursor,
       isLoading: previous?.isLoading ?? false,
       isLoadingMore: previous?.isLoadingMore ?? false,
       error: previous?.error,
@@ -595,7 +692,10 @@ class SavingsViewController extends Notifier<SavingsViewState> {
       await _recompute(generation: generation);
       return;
     }
-    if (force) _extraPages.remove(targetId);
+    if (force) {
+      _extraPages.remove(targetId);
+      _extraCursors.remove(targetId);
+    }
     if (!await ref.read(connectivityGatewayProvider).isConnected()) {
       _patchEntries(targetId, (s) => s.copyWith(
             hasLoaded: true,
@@ -645,8 +745,8 @@ class SavingsViewController extends Notifier<SavingsViewState> {
         ...?_extraPages[targetId],
         ...page.items,
       ];
+      _extraCursors[targetId] = page.nextCursor;
       await _recompute(generation: generation);
-      _patchEntries(targetId, (s) => s.copyWith(nextCursor: page.nextCursor));
     } on BackendFailure catch (e) {
       if (generation != _generation || _uid != uid) return;
       _patchEntries(targetId, (s) => s.copyWith(
