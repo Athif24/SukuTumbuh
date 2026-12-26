@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sukutumbuh_mobile/features/auth/screens/login_screen.dart';
+import 'package:sukutumbuh_mobile/features/home/screens/home_screen.dart';
+import 'package:sukutumbuh_mobile/features/savings/screens/savings_screen.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/transaction.dart';
+import 'package:sukutumbuh_mobile/features/transactions/screens/transactions_screen.dart';
 import 'package:sukutumbuh_mobile/shared/widgets/app_button.dart';
 
 import 'fakes.dart';
@@ -53,9 +56,42 @@ void main() {
     txApi.listErrorCode = 'network';
   }
 
+  /// Koneksi pulih, tetapi server masih gagal (500) → request benar-benar
+  /// dilakukan dan gagal, sehingga banner offline belum boleh hilang.
+  void goOnlineWithServerFailure() {
+    connectivity.setConnected(true);
+    api.getMeErrorCode = null;
+    txApi.getSummaryErrorCode = '500';
+    txApi.listErrorCode = '500';
+  }
+
+  void goOnlineHealthy() {
+    connectivity.setConnected(true);
+    api.getMeErrorCode = null;
+    txApi.getSummaryErrorCode = null;
+    txApi.listErrorCode = null;
+  }
+
   Future<void> openTab(WidgetTester tester, String label) async {
     await tester.tap(find.text(label));
     await settle(tester);
+  }
+
+  Future<void> pullToRefresh(WidgetTester tester, Type screenType) async {
+    final gesture = await tester.startGesture(
+      tester.getCenter(
+        find.descendant(
+          of: find.byType(screenType),
+          matching: find.byType(RefreshIndicator),
+        ),
+      ),
+    );
+    for (var i = 0; i < 4; i++) {
+      await gesture.moveBy(const Offset(0, 100));
+      await tester.pump();
+    }
+    await gesture.up();
+    await tester.pumpAndSettle();
   }
 
   testWidgets('Cache tersimpan saat sukses dan tampil saat offline',
@@ -149,5 +185,97 @@ void main() {
     expect(find.text('Offline, data terakhir'), findsOneWidget);
     expect(find.text('Roti'), findsWidgets);
     expect(find.text('-Rp12.000'), findsOneWidget);
+  });
+
+  testWidgets('Antrean kosong: offline lalu online → banner hilang setelah '
+      'snapshot server berhasil', (tester) async {
+    await auth.signInAs('uid-1', name: 'Andi');
+    txApi.seed('uid-1', [item('tx-1', 'Roti', 12000)]);
+    await tester.pumpWidget(
+      buildTestApp(auth, api, txApi, store, connectivity),
+    );
+    await settle(tester);
+    expect(await store.readQueue('uid-1'), isEmpty);
+    expect(await store.readSavingsQueue('uid-1'), isEmpty);
+    expect(await store.readSavingsPendingDelete('uid-1'), isEmpty);
+
+    goOffline();
+    await settle(tester);
+    expect(find.text('Offline, data terakhir'), findsOneWidget);
+
+    final callsBefore = txApi.calls.length;
+    goOnlineHealthy();
+    await settle(tester);
+
+    expect(
+      txApi.calls.skip(callsBefore),
+      contains('GET /transactions/summary'),
+    );
+    expect(find.text('Offline, data terakhir'), findsNothing);
+    expect(await store.readQueue('uid-1'), isEmpty);
+  });
+
+  testWidgets('Request gagal walau koneksi pulih → banner tetap; '
+      'pull-to-refresh Beranda setelah sukses menghilangkannya',
+      (tester) async {
+    await auth.signInAs('uid-1', name: 'Andi');
+    txApi.seed('uid-1', [item('tx-1', 'Roti', 12000)]);
+    await tester.pumpWidget(
+      buildTestApp(auth, api, txApi, store, connectivity),
+    );
+    await settle(tester);
+
+    goOffline();
+    await settle(tester);
+    expect(find.text('Offline, data terakhir'), findsOneWidget);
+
+    final callsBefore = txApi.calls.length;
+    goOnlineWithServerFailure();
+    await settle(tester);
+    expect(
+      txApi.calls.skip(callsBefore),
+      contains('GET /transactions/summary'),
+    );
+    expect(find.text('Offline, data terakhir'), findsOneWidget);
+
+    goOnlineHealthy();
+    await pullToRefresh(tester, HomeScreen);
+    expect(find.text('Offline, data terakhir'), findsNothing);
+  });
+
+  testWidgets('Pull-to-refresh Riwayat & Menabung menghilangkan banner '
+      'setelah request ke server berhasil', (tester) async {
+    await auth.signInAs('uid-1', name: 'Andi');
+    txApi.seed('uid-1', [item('tx-1', 'Roti', 12000)]);
+    await tester.pumpWidget(
+      buildTestApp(auth, api, txApi, store, connectivity),
+    );
+    await settle(tester);
+    await openTab(tester, 'Riwayat');
+
+    goOffline();
+    await settle(tester);
+    expect(find.text('Offline, data terakhir'), findsOneWidget);
+
+    goOnlineWithServerFailure();
+    await settle(tester);
+    expect(find.text('Offline, data terakhir'), findsOneWidget);
+
+    goOnlineHealthy();
+    await pullToRefresh(tester, TransactionsScreen);
+    expect(find.text('Offline, data terakhir'), findsNothing);
+
+    goOffline();
+    await settle(tester);
+    expect(find.text('Offline, data terakhir'), findsOneWidget);
+
+    goOnlineWithServerFailure();
+    await settle(tester);
+    expect(find.text('Offline, data terakhir'), findsOneWidget);
+
+    await openTab(tester, 'Nabung');
+    goOnlineHealthy();
+    await pullToRefresh(tester, SavingsScreen);
+    expect(find.text('Offline, data terakhir'), findsNothing);
   });
 }

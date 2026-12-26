@@ -123,7 +123,7 @@ class _SavingsScreenState extends ConsumerState<SavingsScreen> {
             _TotalSavingsCard(totalSavings: totalSavings),
             const SizedBox(height: 16),
             AppButton(
-              label: '+ Buat target baru',
+              label: 'Buat target baru',
               icon: Icons.add,
               onPressed: () => context.push('/savings/targets/new'),
             ),

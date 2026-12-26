@@ -73,7 +73,8 @@ class OfflineSyncController extends Notifier<void> {
 
   /// Dipanggil saat app dibuka / resumed / koneksi pulih.
   /// Tidak melakukan request bila antrean & penghapusan tertunda kosong,
-  /// kecuali `forceRefresh: true` (pull-to-refresh).
+  /// kecuali `forceRefresh: true` (pull-to-refresh) atau status masih offline
+  /// (banner "Offline, data terakhir" perlu dikonfirmasi ke server).
   Future<void> sync({bool forceRefresh = false}) async {
     final uid = ref.read(authGatewayProvider).currentUser?.uid;
     if (uid == null) return;
@@ -126,6 +127,12 @@ class OfflineSyncController extends Notifier<void> {
     }
     if (!_isCurrent(uid, generation)) return;
 
+    // Banner "Offline, data terakhir" hanya boleh hilang bila request ke
+    // server benar-benar berhasil. Selama status masih offline, perlakukan
+    // sinkronisasi ini sebagai forceRefresh walau antrean kosong.
+    final effectiveForce =
+        forceRefresh || ref.read(offlineStatusProvider).isOffline;
+
     if (!_staleResetDone) {
       await store.resetStaleSending(uid);
       await store.resetStaleSavingsSending(uid);
@@ -139,7 +146,7 @@ class OfflineSyncController extends Notifier<void> {
         pendingDeletes.isEmpty &&
         savingsQueue.isEmpty &&
         savingsPendingDeletes.isEmpty &&
-        !forceRefresh) {
+        !effectiveForce) {
       return;
     }
     if (!_isCurrent(uid, generation)) return;
@@ -427,12 +434,14 @@ class OfflineSyncController extends Notifier<void> {
 
     final needSnapshot = confirmed.isNotEmpty ||
         confirmedSavings.isNotEmpty ||
-        forceRefresh ||
+        effectiveForce ||
         savingsRefreshRequested;
     if (!needSnapshot) return;
 
-    // Jangan menyentuh API /savings bila tidak ada aktivitas tabungan; bagian
-    // cache tabungan yang lama tetap dipertahankan.
+    // Jangan menyentuh API /savings bila tidak ada aktivitas tabungan atau
+    // pull-to-refresh eksplisit; bagian cache tabungan yang lama tetap
+    // dipertahankan. Pemulihan banner offline cukup memastikan snapshot utama
+    // (summary/riwayat) berhasil diambil dari server.
     final needSavingsSnapshot = forceRefresh ||
         confirmedSavings.isNotEmpty ||
         savingsRefreshRequested ||

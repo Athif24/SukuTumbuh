@@ -124,7 +124,7 @@ void main() {
     String amount,
   ) async {
     await openTab(tester, 'Nabung');
-    await tester.tap(find.widgetWithText(AppButton, '+ Buat target baru'));
+    await tester.tap(find.widgetWithText(AppButton, 'Buat target baru'));
     await settle(tester);
     await tester.enterText(field('Nama target'), name);
     await tester.enterText(field('Nominal target (Rp)'), amount);
