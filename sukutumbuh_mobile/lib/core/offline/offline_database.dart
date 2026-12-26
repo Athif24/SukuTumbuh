@@ -10,6 +10,25 @@ class OfflineDatabase {
   static const String tableCache = 'cache';
   static const String tableOutbox = 'outbox';
 
+  static Database? _instance;
+
+  static Database get instance {
+    final db = _instance;
+    if (db == null) {
+      throw StateError('OfflineDatabase.initialize() belum dipanggil');
+    }
+    return db;
+  }
+
+  static Future<Database> initialize({String? path}) async {
+    return _instance ??= await open(path: path);
+  }
+
+  static Future<void> close() async {
+    await _instance?.close();
+    _instance = null;
+  }
+
   static Future<Database> open({String? path}) async {
     final dir = await getDatabasesPath();
     final base = dir.endsWith('/') || dir.endsWith('\\') ? dir : '$dir/';

@@ -2,8 +2,12 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 
+import 'package:sukutumbuh_mobile/core/offline/connectivity_gateway.dart';
+import 'package:sukutumbuh_mobile/core/offline/offline_store.dart';
 import 'package:sukutumbuh_mobile/features/auth/data/auth_gateway.dart';
 import 'package:sukutumbuh_mobile/features/home/data/profile_api.dart';
+import 'package:sukutumbuh_mobile/features/transactions/models/offline_snapshot.dart';
+import 'package:sukutumbuh_mobile/features/transactions/models/queued_transaction.dart';
 import 'package:sukutumbuh_mobile/features/home/models/profile.dart';
 import 'package:sukutumbuh_mobile/features/transactions/data/transactions_api.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/transaction.dart';
@@ -203,6 +207,322 @@ class FakeProfileApi implements ProfileApi {
   }
 }
 
+class FakeConnectivityGateway implements ConnectivityGateway {
+  FakeConnectivityGateway({bool connected = true})
+      : _connected = connected,
+        _controller = StreamController<bool>.broadcast();
+
+  bool _connected;
+  final StreamController<bool> _controller;
+
+  @override
+  Future<bool> isConnected() async => _connected;
+
+  @override
+  Stream<bool> get onConnectedChanged => _controller.stream;
+
+  void setConnected(bool value) {
+    if (_connected == value) return;
+    _connected = value;
+    _controller.add(value);
+  }
+
+  void dispose() => _controller.close();
+}
+
+/// In-memory [OfflineStore] yang mengikuti aturan revision/status yang sama
+/// dengan `SqfliteOfflineStore`; bisa dipakai ulang antar `pumpWidget` untuk
+/// simulasi aplikasi dimatikan lalu dibuka lagi.
+class FakeOfflineStore implements OfflineStore {
+  final Map<String, String> _cache = {};
+  final Map<String, QueuedTransaction> _outbox = {};
+
+  String _cacheKey(String uid, String key) => '$uid|$key';
+
+  @override
+  Future<T> transaction<T>(Future<T> Function(OfflineStore store) action) =>
+      action(this);
+
+  @override
+  Future<void> saveCache(String uid, String key, String payload) async {
+    _cache[_cacheKey(uid, key)] = payload;
+  }
+
+  @override
+  Future<String?> readCache(String uid, String key) async =>
+      _cache[_cacheKey(uid, key)];
+
+  @override
+  Future<void> deleteCache(String uid, String key) async {
+    _cache.remove(_cacheKey(uid, key));
+  }
+
+  @override
+  Future<void> saveSnapshot(
+    String uid,
+    OfflineSnapshot snapshot,
+  ) async {
+    await saveCache(uid, 'snapshot', jsonEncode(snapshot.toJson()));
+  }
+
+  @override
+  Future<OfflineSnapshot?> readSnapshot(String uid) async {
+    final payload = await readCache(uid, 'snapshot');
+    if (payload == null) return null;
+    return OfflineSnapshot.fromJson(jsonDecode(payload) as Map<String, dynamic>);
+  }
+
+  @override
+  Future<List<QueuedTransaction>> readQueue(
+    String uid, {
+    bool includePendingDelete = false,
+  }) async {
+    final list = _outbox.values
+        .where(
+          (e) =>
+              e.accountUid == uid &&
+              (includePendingDelete || e.status != QueueStatus.pendingDelete),
+        )
+        .toList()
+      ..sort((a, b) {
+        final cmp = a.createdAt.compareTo(b.createdAt);
+        return cmp != 0 ? cmp : a.id.compareTo(b.id);
+      });
+    return list;
+  }
+
+  @override
+  Future<QueuedTransaction?> getQueued(String uid, String id) async {
+    final item = _outbox[id];
+    return item != null && item.accountUid == uid ? item : null;
+  }
+
+  @override
+  Future<void> enqueue({
+    required String uid,
+    required String id,
+    required TransactionType type,
+    required int amount,
+    required String description,
+    required String date,
+    required DateTime now,
+  }) async {
+    _outbox[id] = QueuedTransaction(
+      id: id,
+      accountUid: uid,
+      type: type,
+      amount: amount,
+      description: description,
+      date: date,
+      status: QueueStatus.pending,
+      attempted: false,
+      revision: 1,
+      createdAt: now,
+      updatedAt: now,
+    );
+  }
+
+  /// Helper untuk menyiapkan baris antrean dengan status/revisi tertentu.
+  void seedQueued(QueuedTransaction item) => _outbox[item.id] = item;
+
+  @override
+  Future<int?> markSending(
+    String uid,
+    String id, {
+    required int expectedRevision,
+  }) async {
+    final current = await getQueued(uid, id);
+    if (current == null ||
+        current.revision != expectedRevision ||
+        !(current.status == QueueStatus.pending ||
+            current.status == QueueStatus.failed)) {
+      return null;
+    }
+    _outbox[id] = current.copyWith(
+      status: QueueStatus.sending,
+      attempted: true,
+      revision: expectedRevision + 1,
+      clearFailure: true,
+      clearFailureReason: true,
+      updatedAt: DateTime.now(),
+    );
+    return expectedRevision + 1;
+  }
+
+  @override
+  Future<bool> markPending(
+    String uid,
+    String id, {
+    required int expectedRevision,
+  }) async {
+    final current = await getQueued(uid, id);
+    if (current == null ||
+        current.revision != expectedRevision ||
+        !(current.status == QueueStatus.pending ||
+            current.status == QueueStatus.sending)) {
+      return false;
+    }
+    _outbox[id] = current.copyWith(
+      status: QueueStatus.pending,
+      clearFailure: true,
+      clearFailureReason: true,
+      updatedAt: DateTime.now(),
+    );
+    return true;
+  }
+
+  @override
+  Future<bool> markFailed(
+    String uid,
+    String id, {
+    required int expectedRevision,
+    required QueueFailureKind kind,
+    String? reason,
+  }) async {
+    final current = await getQueued(uid, id);
+    if (current == null ||
+        current.revision != expectedRevision ||
+        current.status != QueueStatus.sending) {
+      return false;
+    }
+    _outbox[id] = current.copyWith(
+      status: QueueStatus.failed,
+      failureKind: kind,
+      failureReason: reason,
+      updatedAt: DateTime.now(),
+    );
+    return true;
+  }
+
+  @override
+  Future<bool> updateQueued(
+    String uid,
+    String id, {
+    required int expectedRevision,
+    TransactionType? type,
+    int? amount,
+    String? description,
+    String? date,
+    String? newId,
+    bool resetToPending = false,
+    bool clearAttempted = false,
+    DateTime? now,
+  }) async {
+    return transaction((txn) async {
+      final current = await txn.getQueued(uid, id);
+      if (current == null ||
+          current.revision != expectedRevision ||
+          current.isPendingDelete ||
+          current.status == QueueStatus.sending ||
+          (current.status == QueueStatus.failed && !resetToPending)) {
+        return false;
+      }
+      if (newId != null) {
+        if (current.failureKind != QueueFailureKind.conflict) return false;
+        if (await txn.getQueued(uid, newId) != null) return false;
+      }
+      final updated = current.copyWith(
+        id: newId,
+        type: type,
+        amount: amount,
+        description: description,
+        date: date,
+        status: resetToPending ? QueueStatus.pending : null,
+        attempted: clearAttempted ? false : null,
+        clearFailure: resetToPending || newId != null,
+        clearFailureReason: resetToPending || newId != null,
+        revision: expectedRevision + 1,
+        updatedAt: now ?? DateTime.now(),
+      );
+      _outbox.remove(id);
+      _outbox[updated.id] = updated;
+      return true;
+    });
+  }
+
+  @override
+  Future<bool?> requestDelete(
+    String uid,
+    String id, {
+    int? expectedRevision,
+  }) async {
+    return transaction((txn) async {
+      final current = await txn.getQueued(uid, id);
+      if (current == null) return null;
+      if (expectedRevision != null && current.revision != expectedRevision) {
+        return null;
+      }
+      if (current.status == QueueStatus.sending) return null;
+      if (current.isPendingDelete) return false;
+      if (!current.attempted) {
+        await txn.removeQueued(uid, id);
+        return true;
+      }
+      _outbox[id] = current.copyWith(
+        status: QueueStatus.pendingDelete,
+        clearFailure: true,
+        clearFailureReason: true,
+        revision: current.revision + 1,
+        updatedAt: DateTime.now(),
+      );
+      return false;
+    });
+  }
+
+  @override
+  Future<bool> removeQueued(
+    String uid,
+    String id, {
+    int? expectedRevision,
+  }) async {
+    final current = await getQueued(uid, id);
+    if (current == null) return false;
+    if (expectedRevision != null && current.revision != expectedRevision) {
+      return false;
+    }
+    _outbox.remove(id);
+    return true;
+  }
+
+  @override
+  Future<List<QueuedTransaction>> readPendingDelete(String uid) async {
+    final list = _outbox.values
+        .where((e) => e.accountUid == uid && e.isPendingDelete)
+        .toList()
+      ..sort((a, b) {
+        final cmp = a.createdAt.compareTo(b.createdAt);
+        return cmp != 0 ? cmp : a.id.compareTo(b.id);
+      });
+    return list;
+  }
+
+  @override
+  Future<int> pendingCount(String uid) async =>
+      (await readQueue(uid)).length;
+
+  @override
+  Future<void> resetStaleSending(String uid) async {
+    for (final entry in _outbox.entries.toList()) {
+      final item = entry.value;
+      if (item.accountUid == uid && item.status == QueueStatus.sending) {
+        _outbox[entry.key] = item.copyWith(
+          status: QueueStatus.pending,
+          revision: item.revision + 1,
+          updatedAt: DateTime.now(),
+        );
+      }
+    }
+  }
+
+  @override
+  Future<void> clearAccount(String uid) async {
+    await transaction((txn) async {
+      _cache.removeWhere((key, _) => key.startsWith('$uid|'));
+      _outbox.removeWhere((_, item) => item.accountUid == uid);
+    });
+  }
+}
+
 class TransactionsListCall {
   const TransactionsListCall({this.uid, this.type, this.limit, this.cursor});
 
@@ -226,6 +546,7 @@ class FakeTransactionsApi implements TransactionsApi {
   final FakeAuthGateway _auth;
   final List<String> calls = [];
   final Map<String, List<TransactionItem>> _itemsByUid = {};
+  final Map<String, String> _idOwner = {};
   final Queue<Completer<void>> summaryGates = Queue<Completer<void>>();
   final Queue<GatedRequest> listGates = Queue<GatedRequest>();
   int _sequence = 0;
@@ -233,6 +554,7 @@ class FakeTransactionsApi implements TransactionsApi {
   String? getSummaryErrorCode;
   String? listErrorCode;
   String? createErrorCode;
+  String? Function(String? id)? createErrorCodeFor;
   String? updateErrorCode;
   String? deleteErrorCode;
   Completer<void>? createGate;
@@ -248,6 +570,16 @@ class FakeTransactionsApi implements TransactionsApi {
 
   void seed(String uid, List<TransactionItem> items) {
     _itemsByUid[uid] = List<TransactionItem>.from(items);
+    for (final item in items) {
+      _idOwner[item.id] = uid;
+    }
+  }
+
+  /// Menyiapkan catatan milik `ownerUid` dengan `id` tertentu untuk menguji
+  /// idempotensi (200) atau kepemilikan ID oleh akun lain (409).
+  void seedWithId(String ownerUid, TransactionItem item) {
+    _items(ownerUid).add(item);
+    _idOwner[item.id] = ownerUid;
   }
 
   List<TransactionItem> _sorted(String uid, TransactionType? type) {
@@ -338,22 +670,33 @@ class FakeTransactionsApi implements TransactionsApi {
     required int amount,
     required String description,
     required String date,
+    String? id,
   }) async {
     calls.add('POST /transactions');
     if (createGate != null) await createGate!.future;
-    if (createErrorCode != null) {
-      throw BackendFailure(int.tryParse(createErrorCode!));
+    final errorCode = createErrorCodeFor?.call(id) ?? createErrorCode;
+    if (errorCode != null) {
+      throw BackendFailure(int.tryParse(errorCode));
     }
     final uid = _uid;
+    if (id != null) {
+      final owner = _idOwner[id];
+      if (owner != null) {
+        if (owner != uid) throw const BackendFailure(409);
+        final existing = _items(uid).where((e) => e.id == id).firstOrNull;
+        if (existing != null) return existing; // 200 idempoten
+      }
+    }
     final item = TransactionItem(
-      id: 'tx-${++_sequence}',
+      id: id ?? 'tx-${++_sequence}',
       type: type,
       amount: amount,
       description: description,
       date: date,
-      createdAt: DateTime.now().add(Duration(microseconds: _sequence)),
+      createdAt: DateTime.now().add(Duration(microseconds: ++_sequence)),
     );
     _items(uid).add(item);
+    _idOwner[item.id] = uid;
     return item;
   }
 
@@ -395,5 +738,6 @@ class FakeTransactionsApi implements TransactionsApi {
     final index = list.indexWhere((e) => e.id == id);
     if (index < 0) throw const BackendFailure(404);
     list.removeAt(index);
+    _idOwner.remove(id);
   }
 }

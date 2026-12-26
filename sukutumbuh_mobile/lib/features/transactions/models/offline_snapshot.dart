@@ -2,62 +2,58 @@ import '../models/transaction.dart';
 import '../models/transaction_page.dart';
 import '../models/transaction_summary.dart';
 
-/// Salinan data terakhir dari server untuk satu akun: ringkasan, catatan
-/// terbaru Beranda, dan halaman pertama Riwayat (filter "Semua").
+/// Salinan data terakhir dari server untuk satu akun. Setiap bagian boleh
+/// belum ada bila bagian tersebut belum pernah berhasil dimuat; sinkronisasi
+/// penuh menulis ketiganya sekaligus dalam satu transaksi DB.
 class OfflineSnapshot {
   const OfflineSnapshot({
-    required this.summary,
-    required this.recent,
-    required this.historyFirstPage,
+    this.summary,
+    this.recent,
+    this.historyFirstPage,
     required this.cachedAt,
   });
 
-  final TransactionSummary summary;
-  final List<TransactionItem> recent;
-  final TransactionPage historyFirstPage;
+  final TransactionSummary? summary;
+  final List<TransactionItem>? recent;
+  final TransactionPage? historyFirstPage;
   final DateTime cachedAt;
 
   static final empty = OfflineSnapshot(
-    summary: TransactionSummary.zero,
-    recent: <TransactionItem>[],
-    historyFirstPage:
-        const TransactionPage(items: <TransactionItem>[], nextCursor: null),
     cachedAt: DateTime.fromMillisecondsSinceEpoch(0),
   );
 
   bool get isEmpty => cachedAt.millisecondsSinceEpoch == 0;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'summary': <String, dynamic>{
-          'totalIncome': summary.totalIncome,
-          'totalExpense': summary.totalExpense,
-          'balance': summary.balance,
-        },
-        'recent': recent.map((e) => _itemToJson(e)).toList(),
-        'historyFirstPage': <String, dynamic>{
-          'items': historyFirstPage.items.map((e) => _itemToJson(e)).toList(),
-          'nextCursor': historyFirstPage.nextCursor,
-        },
+        if (summary != null)
+          'summary': <String, dynamic>{
+            'totalIncome': summary!.totalIncome,
+            'totalExpense': summary!.totalExpense,
+            'balance': summary!.balance,
+          },
+        if (recent != null)
+          'recent': recent!.map(_itemToJson).toList(),
+        if (historyFirstPage != null)
+          'historyFirstPage': <String, dynamic>{
+            'items': historyFirstPage!.items.map(_itemToJson).toList(),
+            'nextCursor': historyFirstPage!.nextCursor,
+          },
         'cachedAt': cachedAt.toIso8601String(),
       };
 
   factory OfflineSnapshot.fromJson(Map<String, dynamic> json) {
+    final rawSummary = json['summary'] as Map<String, dynamic>?;
+    final rawRecent = json['recent'] as List<dynamic>?;
+    final rawHistory = json['historyFirstPage'] as Map<String, dynamic>?;
     return OfflineSnapshot(
-      summary: TransactionSummary.fromJson(
-        (json['summary'] as Map<String, dynamic>?) ??
-            <String, dynamic>{
-              'totalIncome': 0,
-              'totalExpense': 0,
-              'balance': 0,
-            },
-      ),
-      recent: ((json['recent'] as List<dynamic>?) ?? const [])
-          .map((e) => TransactionItem.fromJson(e as Map<String, dynamic>))
+      summary: rawSummary == null
+          ? null
+          : TransactionSummary.fromJson(rawSummary),
+      recent: rawRecent
+          ?.map((e) => TransactionItem.fromJson(e as Map<String, dynamic>))
           .toList(),
-      historyFirstPage: TransactionPage.fromJson(
-        (json['historyFirstPage'] as Map<String, dynamic>?) ??
-            <String, dynamic>{'items': <dynamic>[]},
-      ),
+      historyFirstPage:
+          rawHistory == null ? null : TransactionPage.fromJson(rawHistory),
       cachedAt: DateTime.parse(json['cachedAt'] as String),
     );
   }

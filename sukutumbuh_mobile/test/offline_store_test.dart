@@ -152,7 +152,7 @@ void main() {
 
       await store.saveSnapshot(uidA, snapshot);
       expect(await store.readSnapshot(uidA), isNotNull);
-      expect((await store.readSnapshot(uidA))!.summary.balance, 3000);
+      expect((await store.readSnapshot(uidA))!.summary!.balance, 3000);
       expect(await store.readSnapshot(uidB), isNull);
 
       await store.saveCache(uidB, 'meta', 'b');

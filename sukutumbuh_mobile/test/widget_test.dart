@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:sukutumbuh_mobile/core/offline/offline_providers.dart';
 import 'package:sukutumbuh_mobile/features/auth/providers/auth_providers.dart';
 import 'package:sukutumbuh_mobile/main.dart';
 
@@ -11,6 +12,8 @@ Widget buildTestApp(
   FakeAuthGateway auth,
   FakeProfileApi api, [
   FakeTransactionsApi? transactionsApi,
+  FakeOfflineStore? offlineStore,
+  FakeConnectivityGateway? connectivity,
 ]) {
   return ProviderScope(
     overrides: [
@@ -18,6 +21,10 @@ Widget buildTestApp(
       profileApiProvider.overrideWithValue(api),
       transactionsApiProvider.overrideWithValue(
         transactionsApi ?? FakeTransactionsApi(auth),
+      ),
+      offlineStoreProvider.overrideWithValue(offlineStore ?? FakeOfflineStore()),
+      connectivityGatewayProvider.overrideWithValue(
+        connectivity ?? FakeConnectivityGateway(),
       ),
     ],
     child: const SukuTumbuhApp(),

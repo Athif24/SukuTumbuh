@@ -20,9 +20,22 @@ abstract final class DioClient {
     dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) async {
-          final token = await auth.currentUser?.getIdToken();
-          if (token != null && token.isNotEmpty) {
-            options.headers['Authorization'] = 'Bearer $token';
+          try {
+            final token = await auth.currentUser?.getIdToken();
+            if (token != null && token.isNotEmpty) {
+              options.headers['Authorization'] = 'Bearer $token';
+            }
+          } catch (error) {
+            // Firebase gagal mengambil token saat offline: perlakukan sebagai
+            // error jaringan (statusCode == null → coba lagi), bukan "Gagal".
+            handler.reject(
+              DioException(
+                requestOptions: options,
+                error: error,
+                type: DioExceptionType.connectionError,
+              ),
+            );
+            return;
           }
           handler.next(options);
         },

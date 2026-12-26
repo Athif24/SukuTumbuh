@@ -1,10 +1,15 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/offline/offline_providers.dart';
 import '../../auth/data/auth_gateway.dart';
 import '../../auth/providers/auth_providers.dart';
 import '../data/transactions_api.dart';
+import '../models/offline_snapshot.dart';
+import '../models/queued_transaction.dart';
 import '../models/transaction.dart';
+import '../models/transaction_page.dart';
 import '../models/transaction_summary.dart';
+import 'offline_sync_controller.dart';
 
 const int kRecentTransactionsLimit = 5;
 const int kTransactionsPageLimit = 20;
@@ -33,6 +38,124 @@ extension TransactionFilterX on TransactionFilter {
         return 'Keluar';
     }
   }
+}
+
+class QueueBusyFailure implements Exception {
+  const QueueBusyFailure();
+}
+
+class OfflineMutationFailure implements Exception {
+  const OfflineMutationFailure();
+}
+
+class OfflineLoadMoreFailure implements Exception {
+  const OfflineLoadMoreFailure();
+}
+
+/// Data gabungan cache + antrean untuk satu akun.
+class OfflineViewData {
+  const OfflineViewData({this.snapshot, this.queue = const []});
+
+  final OfflineSnapshot? snapshot;
+  final List<QueuedTransaction> queue;
+}
+
+bool isNetworkFailure(Object? error) =>
+    error is BackendFailure && error.statusCode == null;
+
+/// Opsi A: hanya `pending`/`sending` yang masuk saldo sementara;
+/// item `failed` tetap tampil untuk diperbaiki/dihapus, tetapi tidak dihitung.
+bool countsTowardBalance(QueueStatus status) =>
+    status == QueueStatus.pending || status == QueueStatus.sending;
+
+int failedQueueCount(List<QueuedTransaction> queue) =>
+    queue.where((e) => e.status == QueueStatus.failed).length;
+
+TransactionSummary effectiveSummary(
+  TransactionSummary? base,
+  List<QueuedTransaction> queue,
+) {
+  var income = base?.totalIncome ?? 0;
+  var expense = base?.totalExpense ?? 0;
+  for (final item in queue) {
+    if (!countsTowardBalance(item.status)) continue;
+    if (item.type == TransactionType.income) {
+      income += item.amount;
+    } else {
+      expense += item.amount;
+    }
+  }
+  return TransactionSummary(
+    totalIncome: income,
+    totalExpense: expense,
+    balance: income - expense,
+  );
+}
+
+List<TransactionItem> mergeTransactionItems(
+  List<TransactionItem> serverItems,
+  List<QueuedTransaction> queue, {
+  TransactionFilter filter = TransactionFilter.all,
+  int? limit,
+}) {
+  final merged = <TransactionItem>[
+    ...serverItems,
+    for (final item in queue)
+      if (item.status != QueueStatus.pendingDelete &&
+          (filter.type == null || item.type == filter.type))
+        item.toTransactionItem(),
+  ];
+  merged.sort((a, b) {
+    final dateCmp = b.date.compareTo(a.date);
+    if (dateCmp != 0) return dateCmp;
+    final createdCmp = b.createdAt.compareTo(a.createdAt);
+    if (createdCmp != 0) return createdCmp;
+    return b.id.compareTo(a.id);
+  });
+  return limit == null ? merged : merged.take(limit).toList();
+}
+
+bool sameTransactionContent(TransactionItem server, QueuedTransaction local) =>
+    server.type == local.type &&
+    server.amount == local.amount &&
+    server.description == local.description &&
+    server.date == local.date;
+
+Future<OfflineViewData> readOfflineView(Ref ref, String uid) async {
+  final store = ref.read(offlineStoreProvider);
+  final results = await Future.wait([
+    store.readSnapshot(uid),
+    store.readQueue(uid),
+  ]);
+  return OfflineViewData(
+    snapshot: results[0] as OfflineSnapshot?,
+    queue: results[1] as List<QueuedTransaction>,
+  );
+}
+
+/// Menyimpan satu bagian snapshot tanpa menimpa bagian lain, dalam satu
+/// transaksi DB agar cache tetap konsisten saat some controller selesai lebih dulu.
+Future<void> saveSnapshotPart(
+  Ref ref,
+  String uid, {
+  TransactionSummary? summary,
+  List<TransactionItem>? recent,
+  TransactionPage? historyFirstPage,
+}) async {
+  final now = DateTime.now();
+  await ref.read(offlineStoreProvider).transaction((txn) async {
+    final current = await txn.readSnapshot(uid);
+    await txn.saveSnapshot(
+      uid,
+      OfflineSnapshot(
+        summary: summary ?? current?.summary,
+        recent: recent ?? current?.recent,
+        historyFirstPage: historyFirstPage ?? current?.historyFirstPage,
+        cachedAt: now,
+      ),
+    );
+  });
+  ref.read(offlineStatusProvider.notifier).setCachedAt(now);
 }
 
 class TransactionListState {
@@ -79,10 +202,11 @@ class TransactionSummaryController extends Notifier<AsyncValue<TransactionSummar
   String? _loadedUid;
   bool _loading = false;
   int _generation = 0;
+  TransactionSummary? _lastServerSummary;
 
   @override
   AsyncValue<TransactionSummary> build() {
-    ref.listen<AsyncValue<AppAuthUser?>>(
+    final authSub = ref.listen<AsyncValue<AppAuthUser?>>(
       authStateChangesProvider,
       (previous, next) {
         final uid = next.value?.uid;
@@ -90,6 +214,14 @@ class TransactionSummaryController extends Notifier<AsyncValue<TransactionSummar
         Future.microtask(() => _handleAuthChanged(uid));
       },
     );
+    final queueSub = ref.listen<int>(
+      queueRevisionProvider,
+      (_, _) => Future.microtask(() => _onQueueChanged()),
+    );
+    ref.onDispose(() {
+      authSub.close();
+      queueSub.close();
+    });
     return const AsyncData<TransactionSummary>(TransactionSummary.zero);
   }
 
@@ -99,9 +231,18 @@ class TransactionSummaryController extends Notifier<AsyncValue<TransactionSummar
     _generation++;
     _loading = false;
     _loadedUid = null;
+    _lastServerSummary = null;
     state = const AsyncData<TransactionSummary>(TransactionSummary.zero);
     if (uid == null || ref.read(registrationInProgressProvider)) return;
     await load(force: true);
+  }
+
+  Future<void> _onQueueChanged() async {
+    final uid = _uid;
+    if (uid == null || _loadedUid != uid) return;
+    final data = await readOfflineView(ref, uid);
+    if (uid != _uid || _loadedUid != uid) return;
+    recompute(data.queue, snapshot: data.snapshot);
   }
 
   Future<void> load({bool force = false}) async {
@@ -110,6 +251,7 @@ class TransactionSummaryController extends Notifier<AsyncValue<TransactionSummar
       _generation++;
       _loading = false;
       _loadedUid = null;
+      _lastServerSummary = null;
       state = const AsyncData<TransactionSummary>(TransactionSummary.zero);
       return;
     }
@@ -119,13 +261,32 @@ class TransactionSummaryController extends Notifier<AsyncValue<TransactionSummar
     _loading = true;
     state = const AsyncLoading<TransactionSummary>();
     try {
+      final data = await readOfflineView(ref, uid);
+      if (generation != _generation || _uid != uid) return;
       final summary = await ref.read(transactionsApiProvider).getSummary();
       if (generation != _generation || _uid != uid) return;
+      _lastServerSummary = summary;
       _loadedUid = uid;
-      state = AsyncData<TransactionSummary>(summary);
+      state = AsyncData<TransactionSummary>(
+        effectiveSummary(summary, data.queue),
+      );
+      await saveSnapshotPart(ref, uid, summary: summary);
     } catch (error, stackTrace) {
       if (generation != _generation || _uid != uid) return;
-      state = AsyncError<TransactionSummary>(error, stackTrace);
+      final data = await readOfflineView(ref, uid);
+      if (generation != _generation || _uid != uid) return;
+      final cached = data.snapshot?.summary;
+      if (isNetworkFailure(error) && cached != null) {
+        ref.read(offlineStatusProvider.notifier).reportOffline(
+              cachedAt: data.snapshot!.cachedAt,
+            );
+        _loadedUid = uid;
+        state = AsyncData<TransactionSummary>(
+          effectiveSummary(cached, data.queue),
+        );
+      } else {
+        state = AsyncError<TransactionSummary>(error, stackTrace);
+      }
     } finally {
       if (generation == _generation) _loading = false;
     }
@@ -133,10 +294,33 @@ class TransactionSummaryController extends Notifier<AsyncValue<TransactionSummar
 
   Future<void> refresh() => load(force: true);
 
+  void applyServerData(
+    TransactionSummary base,
+    List<QueuedTransaction> queue,
+  ) {
+    // Respons snapshot dari sinkronisasi lebih baru dari request in-flight;
+    // batalkan generasi lama agar error/responsnya tidak menimpa data baru.
+    _generation++;
+    _loading = false;
+    _loadedUid = _uid;
+    _lastServerSummary = base;
+    state = AsyncData<TransactionSummary>(effectiveSummary(base, queue));
+  }
+
+  void recompute(
+    List<QueuedTransaction> queue, {
+    OfflineSnapshot? snapshot,
+  }) {
+    final base = _lastServerSummary ?? snapshot?.summary;
+    if (base == null) return;
+    state = AsyncData<TransactionSummary>(effectiveSummary(base, queue));
+  }
+
   void clear() {
     _generation++;
     _loading = false;
     _loadedUid = null;
+    _lastServerSummary = null;
     state = const AsyncData<TransactionSummary>(TransactionSummary.zero);
   }
 }
@@ -145,10 +329,11 @@ class RecentTransactionsController extends Notifier<AsyncValue<List<TransactionI
   String? _loadedUid;
   bool _loading = false;
   int _generation = 0;
+  List<TransactionItem>? _lastServerItems;
 
   @override
   AsyncValue<List<TransactionItem>> build() {
-    ref.listen<AsyncValue<AppAuthUser?>>(
+    final authSub = ref.listen<AsyncValue<AppAuthUser?>>(
       authStateChangesProvider,
       (previous, next) {
         final uid = next.value?.uid;
@@ -156,6 +341,14 @@ class RecentTransactionsController extends Notifier<AsyncValue<List<TransactionI
         Future.microtask(() => _handleAuthChanged(uid));
       },
     );
+    final queueSub = ref.listen<int>(
+      queueRevisionProvider,
+      (_, _) => Future.microtask(() => _onQueueChanged()),
+    );
+    ref.onDispose(() {
+      authSub.close();
+      queueSub.close();
+    });
     return const AsyncData<List<TransactionItem>>(<TransactionItem>[]);
   }
 
@@ -165,9 +358,18 @@ class RecentTransactionsController extends Notifier<AsyncValue<List<TransactionI
     _generation++;
     _loading = false;
     _loadedUid = null;
+    _lastServerItems = null;
     state = const AsyncData<List<TransactionItem>>(<TransactionItem>[]);
     if (uid == null || ref.read(registrationInProgressProvider)) return;
     await load(force: true);
+  }
+
+  Future<void> _onQueueChanged() async {
+    final uid = _uid;
+    if (uid == null || _loadedUid != uid) return;
+    final data = await readOfflineView(ref, uid);
+    if (uid != _uid || _loadedUid != uid) return;
+    recompute(data.queue, snapshot: data.snapshot);
   }
 
   Future<void> load({bool force = false}) async {
@@ -176,6 +378,7 @@ class RecentTransactionsController extends Notifier<AsyncValue<List<TransactionI
       _generation++;
       _loading = false;
       _loadedUid = null;
+      _lastServerItems = null;
       state = const AsyncData<List<TransactionItem>>(<TransactionItem>[]);
       return;
     }
@@ -185,15 +388,42 @@ class RecentTransactionsController extends Notifier<AsyncValue<List<TransactionI
     _loading = true;
     state = const AsyncLoading<List<TransactionItem>>();
     try {
+      final data = await readOfflineView(ref, uid);
+      if (generation != _generation || _uid != uid) return;
       final page = await ref
           .read(transactionsApiProvider)
           .listTransactions(limit: kRecentTransactionsLimit);
       if (generation != _generation || _uid != uid) return;
+      _lastServerItems = page.items;
       _loadedUid = uid;
-      state = AsyncData<List<TransactionItem>>(page.items);
+      state = AsyncData<List<TransactionItem>>(
+        mergeTransactionItems(
+          page.items,
+          data.queue,
+          limit: kRecentTransactionsLimit,
+        ),
+      );
+      await saveSnapshotPart(ref, uid, recent: page.items);
     } catch (error, stackTrace) {
       if (generation != _generation || _uid != uid) return;
-      state = AsyncError<List<TransactionItem>>(error, stackTrace);
+      final data = await readOfflineView(ref, uid);
+      if (generation != _generation || _uid != uid) return;
+      final cached = data.snapshot?.recent;
+      if (isNetworkFailure(error) && cached != null) {
+        ref.read(offlineStatusProvider.notifier).reportOffline(
+              cachedAt: data.snapshot!.cachedAt,
+            );
+        _loadedUid = uid;
+        state = AsyncData<List<TransactionItem>>(
+          mergeTransactionItems(
+            cached,
+            data.queue,
+            limit: kRecentTransactionsLimit,
+          ),
+        );
+      } else {
+        state = AsyncError<List<TransactionItem>>(error, stackTrace);
+      }
     } finally {
       if (generation == _generation) _loading = false;
     }
@@ -201,10 +431,35 @@ class RecentTransactionsController extends Notifier<AsyncValue<List<TransactionI
 
   Future<void> refresh() => load(force: true);
 
+  void applyServerData(
+    List<TransactionItem> base,
+    List<QueuedTransaction> queue,
+  ) {
+    _generation++;
+    _loading = false;
+    _loadedUid = _uid;
+    _lastServerItems = base;
+    state = AsyncData<List<TransactionItem>>(
+      mergeTransactionItems(base, queue, limit: kRecentTransactionsLimit),
+    );
+  }
+
+  void recompute(
+    List<QueuedTransaction> queue, {
+    OfflineSnapshot? snapshot,
+  }) {
+    final base = _lastServerItems ?? snapshot?.recent;
+    if (base == null) return;
+    state = AsyncData<List<TransactionItem>>(
+      mergeTransactionItems(base, queue, limit: kRecentTransactionsLimit),
+    );
+  }
+
   void clear() {
     _generation++;
     _loading = false;
     _loadedUid = null;
+    _lastServerItems = null;
     state = const AsyncData<List<TransactionItem>>(<TransactionItem>[]);
   }
 }
@@ -215,12 +470,13 @@ class TransactionsListController extends Notifier<TransactionListState> {
   bool _loading = false;
   bool _loadingMore = false;
   int _generation = 0;
+  TransactionPage? _lastFirstPage;
 
   TransactionFilter get filter => _filter;
 
   @override
   TransactionListState build() {
-    ref.listen<AsyncValue<AppAuthUser?>>(
+    final authSub = ref.listen<AsyncValue<AppAuthUser?>>(
       authStateChangesProvider,
       (previous, next) {
         final uid = next.value?.uid;
@@ -228,6 +484,14 @@ class TransactionsListController extends Notifier<TransactionListState> {
         Future.microtask(() => _handleAuthChanged(uid));
       },
     );
+    final queueSub = ref.listen<int>(
+      queueRevisionProvider,
+      (_, _) => Future.microtask(() => _onQueueChanged()),
+    );
+    ref.onDispose(() {
+      authSub.close();
+      queueSub.close();
+    });
     return const TransactionListState();
   }
 
@@ -243,10 +507,19 @@ class TransactionsListController extends Notifier<TransactionListState> {
   Future<void> _handleAuthChanged(String? uid) async {
     _invalidate();
     _loadedUid = null;
+    _lastFirstPage = null;
     _filter = TransactionFilter.all;
     state = const TransactionListState();
     if (uid == null || ref.read(registrationInProgressProvider)) return;
     await load(force: true);
+  }
+
+  Future<void> _onQueueChanged() async {
+    final uid = _uid;
+    if (uid == null || _loadedUid != uid) return;
+    final data = await readOfflineView(ref, uid);
+    if (uid != _uid || _loadedUid != uid) return;
+    recompute(data.queue, snapshot: data.snapshot);
   }
 
   Future<void> load({bool force = false}) async {
@@ -254,6 +527,7 @@ class TransactionsListController extends Notifier<TransactionListState> {
     if (uid == null) {
       _invalidate();
       _loadedUid = null;
+      _lastFirstPage = null;
       state = const TransactionListState();
       return;
     }
@@ -263,26 +537,53 @@ class TransactionsListController extends Notifier<TransactionListState> {
     _loading = true;
     state = state.copyWith(isLoading: true, clearError: true);
     try {
+      final data = await readOfflineView(ref, uid);
+      if (generation != _generation || _uid != uid) return;
       final page = await _api.listTransactions(
         type: _filter.type,
         limit: kTransactionsPageLimit,
       );
       if (generation != _generation || _uid != uid) return;
       _loadedUid = uid;
+      final isAll = _filter == TransactionFilter.all;
+      _lastFirstPage = isAll ? page : null;
       state = TransactionListState(
-        items: page.items,
+        items: isAll
+            ? mergeTransactionItems(page.items, data.queue)
+            : page.items,
         nextCursor: page.nextCursor,
         isLoading: false,
         isLoadingMore: false,
         hasLoaded: true,
       );
+      if (isAll) {
+        await saveSnapshotPart(ref, uid, historyFirstPage: page);
+      }
     } catch (error) {
       if (generation != _generation || _uid != uid) return;
-      state = state.copyWith(
-        isLoading: false,
-        error: error,
-        hasLoaded: true,
-      );
+      final data = await readOfflineView(ref, uid);
+      if (generation != _generation || _uid != uid) return;
+      final cached = _filter == TransactionFilter.all
+          ? data.snapshot?.historyFirstPage
+          : null;
+      if (isNetworkFailure(error) && cached != null) {
+        ref.read(offlineStatusProvider.notifier).reportOffline(
+              cachedAt: data.snapshot!.cachedAt,
+            );
+        _loadedUid = uid;
+        _lastFirstPage = cached;
+        state = TransactionListState(
+          items: mergeTransactionItems(cached.items, data.queue),
+          isLoading: false,
+          hasLoaded: true,
+        );
+      } else {
+        state = state.copyWith(
+          isLoading: false,
+          error: error,
+          hasLoaded: true,
+        );
+      }
     } finally {
       if (generation == _generation) _loading = false;
     }
@@ -302,12 +603,34 @@ class TransactionsListController extends Notifier<TransactionListState> {
     _invalidate();
     _loadedUid = null;
     state = const TransactionListState();
+    final uid = _uid;
+    if (uid != null && ref.read(offlineStatusProvider).isOffline) {
+      final data = await readOfflineView(ref, uid);
+      final cached = data.snapshot?.historyFirstPage;
+      if (cached != null && uid == _uid) {
+        _loadedUid = uid;
+        _lastFirstPage = filter == TransactionFilter.all ? cached : null;
+        state = TransactionListState(
+          items: mergeTransactionItems(
+            cached.items,
+            data.queue,
+            filter: filter,
+          ),
+          hasLoaded: true,
+        );
+        return;
+      }
+    }
     await load(force: true);
   }
 
   Future<void> loadMore() async {
     final uid = _uid;
     if (uid == null) return;
+    if (ref.read(offlineStatusProvider).isOffline) {
+      state = state.copyWith(error: const OfflineLoadMoreFailure());
+      return;
+    }
     if (_loading || _loadingMore) return;
     if (!state.hasMore || state.isLoading) return;
     final cursor = state.nextCursor;
@@ -347,9 +670,39 @@ class TransactionsListController extends Notifier<TransactionListState> {
     }
   }
 
+  void applyServerData(
+    TransactionPage firstPage,
+    List<QueuedTransaction> queue,
+  ) {
+    if (_filter != TransactionFilter.all) return;
+    _invalidate();
+    _loadedUid = _uid;
+    _lastFirstPage = firstPage;
+    state = TransactionListState(
+      items: mergeTransactionItems(firstPage.items, queue),
+      nextCursor: firstPage.nextCursor,
+      hasLoaded: true,
+    );
+  }
+
+  void recompute(
+    List<QueuedTransaction> queue, {
+    OfflineSnapshot? snapshot,
+  }) {
+    if (_filter != TransactionFilter.all) return;
+    final base = _lastFirstPage ?? snapshot?.historyFirstPage;
+    if (base == null) return;
+    state = state.copyWith(
+      items: mergeTransactionItems(base.items, queue),
+      nextCursor: _lastFirstPage == null ? null : base.nextCursor,
+      hasLoaded: true,
+    );
+  }
+
   void clear() {
     _invalidate();
     _loadedUid = null;
+    _lastFirstPage = null;
     _filter = TransactionFilter.all;
     state = const TransactionListState();
   }
@@ -359,6 +712,24 @@ class TransactionMutationController extends Notifier<AsyncValue<void>> {
   @override
   AsyncValue<void> build() => const AsyncData(null);
 
+  Future<void> _recomputeFromStore() async {
+    final uid = ref.read(authGatewayProvider).currentUser?.uid;
+    if (uid == null) return;
+    final data = await readOfflineView(ref, uid);
+    ref.read(transactionSummaryControllerProvider.notifier).recompute(
+          data.queue,
+          snapshot: data.snapshot,
+        );
+    ref.read(recentTransactionsControllerProvider.notifier).recompute(
+          data.queue,
+          snapshot: data.snapshot,
+        );
+    ref.read(transactionsListControllerProvider.notifier).recompute(
+          data.queue,
+          snapshot: data.snapshot,
+        );
+  }
+
   Future<void> create({
     required TransactionType type,
     required int amount,
@@ -367,13 +738,13 @@ class TransactionMutationController extends Notifier<AsyncValue<void>> {
   }) async {
     state = const AsyncLoading<void>();
     final result = await AsyncValue.guard(() async {
-      await ref.read(transactionsApiProvider).createTransaction(
+      await ref.read(offlineQueueControllerProvider.notifier).create(
             type: type,
             amount: amount,
             description: description,
             date: date,
           );
-      await _refreshAll();
+      await _recomputeFromStore();
     });
     state = result;
     if (result.hasError) throw result.error!;
@@ -388,6 +759,20 @@ class TransactionMutationController extends Notifier<AsyncValue<void>> {
   }) async {
     state = const AsyncLoading<void>();
     final result = await AsyncValue.guard(() async {
+      final handled = await ref.read(offlineQueueControllerProvider.notifier).update(
+            id: id,
+            type: type,
+            amount: amount,
+            description: description,
+            date: date,
+          );
+      if (handled) {
+        await _recomputeFromStore();
+        return;
+      }
+      if (ref.read(offlineStatusProvider).isOffline) {
+        throw const OfflineMutationFailure();
+      }
       await ref.read(transactionsApiProvider).updateTransaction(
             id: id,
             type: type,
@@ -404,6 +789,15 @@ class TransactionMutationController extends Notifier<AsyncValue<void>> {
   Future<void> delete(String id) async {
     state = const AsyncLoading<void>();
     final result = await AsyncValue.guard(() async {
+      final handled =
+          await ref.read(offlineQueueControllerProvider.notifier).delete(id);
+      if (handled) {
+        await _recomputeFromStore();
+        return;
+      }
+      if (ref.read(offlineStatusProvider).isOffline) {
+        throw const OfflineMutationFailure();
+      }
       await ref.read(transactionsApiProvider).deleteTransaction(id);
       await _refreshAll();
     });

@@ -44,11 +44,13 @@ class TransactionsApi {
     required int amount,
     required String description,
     required String date,
+    String? id,
   }) async {
     try {
       final response = await _dio.post<Map<String, dynamic>>(
         '/transactions',
-        data: {
+        data: <String, dynamic>{
+          'id': ?id,
           'type': type.apiValue,
           'amount': amount,
           'description': description,
