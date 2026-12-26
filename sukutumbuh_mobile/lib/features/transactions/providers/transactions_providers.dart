@@ -78,6 +78,7 @@ class TransactionListState {
 class TransactionSummaryController extends Notifier<AsyncValue<TransactionSummary>> {
   String? _loadedUid;
   bool _loading = false;
+  int _generation = 0;
 
   @override
   AsyncValue<TransactionSummary> build() {
@@ -95,6 +96,8 @@ class TransactionSummaryController extends Notifier<AsyncValue<TransactionSummar
   String? get _uid => ref.read(authGatewayProvider).currentUser?.uid;
 
   Future<void> _handleAuthChanged(String? uid) async {
+    _generation++;
+    _loading = false;
     _loadedUid = null;
     state = const AsyncData<TransactionSummary>(TransactionSummary.zero);
     if (uid == null || ref.read(registrationInProgressProvider)) return;
@@ -104,30 +107,35 @@ class TransactionSummaryController extends Notifier<AsyncValue<TransactionSummar
   Future<void> load({bool force = false}) async {
     final uid = _uid;
     if (uid == null) {
+      _generation++;
+      _loading = false;
       _loadedUid = null;
       state = const AsyncData<TransactionSummary>(TransactionSummary.zero);
       return;
     }
     if (!force && _loadedUid == uid && state.hasValue) return;
     if (_loading && !force) return;
+    final generation = ++_generation;
     _loading = true;
     state = const AsyncLoading<TransactionSummary>();
     try {
       final summary = await ref.read(transactionsApiProvider).getSummary();
-      if (_uid != uid) return;
+      if (generation != _generation || _uid != uid) return;
       _loadedUid = uid;
       state = AsyncData<TransactionSummary>(summary);
     } catch (error, stackTrace) {
-      if (_uid != uid) return;
+      if (generation != _generation || _uid != uid) return;
       state = AsyncError<TransactionSummary>(error, stackTrace);
     } finally {
-      _loading = false;
+      if (generation == _generation) _loading = false;
     }
   }
 
   Future<void> refresh() => load(force: true);
 
   void clear() {
+    _generation++;
+    _loading = false;
     _loadedUid = null;
     state = const AsyncData<TransactionSummary>(TransactionSummary.zero);
   }
@@ -136,6 +144,7 @@ class TransactionSummaryController extends Notifier<AsyncValue<TransactionSummar
 class RecentTransactionsController extends Notifier<AsyncValue<List<TransactionItem>>> {
   String? _loadedUid;
   bool _loading = false;
+  int _generation = 0;
 
   @override
   AsyncValue<List<TransactionItem>> build() {
@@ -153,6 +162,8 @@ class RecentTransactionsController extends Notifier<AsyncValue<List<TransactionI
   String? get _uid => ref.read(authGatewayProvider).currentUser?.uid;
 
   Future<void> _handleAuthChanged(String? uid) async {
+    _generation++;
+    _loading = false;
     _loadedUid = null;
     state = const AsyncData<List<TransactionItem>>(<TransactionItem>[]);
     if (uid == null || ref.read(registrationInProgressProvider)) return;
@@ -162,32 +173,37 @@ class RecentTransactionsController extends Notifier<AsyncValue<List<TransactionI
   Future<void> load({bool force = false}) async {
     final uid = _uid;
     if (uid == null) {
+      _generation++;
+      _loading = false;
       _loadedUid = null;
       state = const AsyncData<List<TransactionItem>>(<TransactionItem>[]);
       return;
     }
     if (!force && _loadedUid == uid && state.hasValue) return;
     if (_loading && !force) return;
+    final generation = ++_generation;
     _loading = true;
     state = const AsyncLoading<List<TransactionItem>>();
     try {
       final page = await ref
           .read(transactionsApiProvider)
           .listTransactions(limit: kRecentTransactionsLimit);
-      if (_uid != uid) return;
+      if (generation != _generation || _uid != uid) return;
       _loadedUid = uid;
       state = AsyncData<List<TransactionItem>>(page.items);
     } catch (error, stackTrace) {
-      if (_uid != uid) return;
+      if (generation != _generation || _uid != uid) return;
       state = AsyncError<List<TransactionItem>>(error, stackTrace);
     } finally {
-      _loading = false;
+      if (generation == _generation) _loading = false;
     }
   }
 
   Future<void> refresh() => load(force: true);
 
   void clear() {
+    _generation++;
+    _loading = false;
     _loadedUid = null;
     state = const AsyncData<List<TransactionItem>>(<TransactionItem>[]);
   }
@@ -198,6 +214,7 @@ class TransactionsListController extends Notifier<TransactionListState> {
   TransactionFilter _filter = TransactionFilter.all;
   bool _loading = false;
   bool _loadingMore = false;
+  int _generation = 0;
 
   TransactionFilter get filter => _filter;
 
@@ -217,7 +234,14 @@ class TransactionsListController extends Notifier<TransactionListState> {
   String? get _uid => ref.read(authGatewayProvider).currentUser?.uid;
   TransactionsApi get _api => ref.read(transactionsApiProvider);
 
+  void _invalidate() {
+    _generation++;
+    _loading = false;
+    _loadingMore = false;
+  }
+
   Future<void> _handleAuthChanged(String? uid) async {
+    _invalidate();
     _loadedUid = null;
     _filter = TransactionFilter.all;
     state = const TransactionListState();
@@ -228,12 +252,14 @@ class TransactionsListController extends Notifier<TransactionListState> {
   Future<void> load({bool force = false}) async {
     final uid = _uid;
     if (uid == null) {
+      _invalidate();
       _loadedUid = null;
       state = const TransactionListState();
       return;
     }
-    if (_loading) return;
     if (!force && _loadedUid == uid && state.hasLoaded) return;
+    if (_loading && !force) return;
+    final generation = ++_generation;
     _loading = true;
     state = state.copyWith(isLoading: true, clearError: true);
     try {
@@ -241,7 +267,7 @@ class TransactionsListController extends Notifier<TransactionListState> {
         type: _filter.type,
         limit: kTransactionsPageLimit,
       );
-      if (_uid != uid) return;
+      if (generation != _generation || _uid != uid) return;
       _loadedUid = uid;
       state = TransactionListState(
         items: page.items,
@@ -251,25 +277,29 @@ class TransactionsListController extends Notifier<TransactionListState> {
         hasLoaded: true,
       );
     } catch (error) {
-      if (_uid != uid) return;
+      if (generation != _generation || _uid != uid) return;
       state = state.copyWith(
         isLoading: false,
         error: error,
         hasLoaded: true,
       );
     } finally {
-      _loading = false;
+      if (generation == _generation) _loading = false;
     }
   }
 
   Future<void> refresh() async {
+    _invalidate();
     _loadedUid = null;
     await load(force: true);
   }
 
   Future<void> setFilter(TransactionFilter filter) async {
-    if (_filter == filter && state.hasLoaded) return;
+    if (_filter == filter && state.hasLoaded && !_loading && !_loadingMore) {
+      return;
+    }
     _filter = filter;
+    _invalidate();
     _loadedUid = null;
     state = const TransactionListState();
     await load(force: true);
@@ -282,15 +312,19 @@ class TransactionsListController extends Notifier<TransactionListState> {
     if (!state.hasMore || state.isLoading) return;
     final cursor = state.nextCursor;
     if (cursor == null) return;
+    final generation = _generation;
+    final filter = _filter;
     _loadingMore = true;
     state = state.copyWith(isLoadingMore: true, clearError: true);
     try {
       final page = await _api.listTransactions(
-        type: _filter.type,
+        type: filter.type,
         limit: kTransactionsPageLimit,
         cursor: cursor,
       );
-      if (_uid != uid) return;
+      if (generation != _generation || _uid != uid || _filter != filter) {
+        return;
+      }
       final existingIds = state.items.map((e) => e.id).toSet();
       final merged = <TransactionItem>[
         ...state.items,
@@ -304,14 +338,17 @@ class TransactionsListController extends Notifier<TransactionListState> {
         hasLoaded: true,
       );
     } catch (error) {
-      if (_uid != uid) return;
+      if (generation != _generation || _uid != uid || _filter != filter) {
+        return;
+      }
       state = state.copyWith(isLoadingMore: false, error: error);
     } finally {
-      _loadingMore = false;
+      if (generation == _generation) _loadingMore = false;
     }
   }
 
   void clear() {
+    _invalidate();
     _loadedUid = null;
     _filter = TransactionFilter.all;
     state = const TransactionListState();

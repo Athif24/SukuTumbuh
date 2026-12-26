@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:sukutumbuh_mobile/features/auth/data/auth_gateway.dart';
@@ -202,12 +203,31 @@ class FakeProfileApi implements ProfileApi {
   }
 }
 
+class TransactionsListCall {
+  const TransactionsListCall({this.uid, this.type, this.limit, this.cursor});
+
+  final String? uid;
+  final TransactionType? type;
+  final int? limit;
+  final String? cursor;
+}
+
+class GatedRequest {
+  GatedRequest(this.gate, {this.where, this.persistent = false});
+
+  final Completer<void> gate;
+  final bool Function(TransactionsListCall call)? where;
+  final bool persistent;
+}
+
 class FakeTransactionsApi implements TransactionsApi {
   FakeTransactionsApi(this._auth);
 
   final FakeAuthGateway _auth;
   final List<String> calls = [];
   final Map<String, List<TransactionItem>> _itemsByUid = {};
+  final Queue<Completer<void>> summaryGates = Queue<Completer<void>>();
+  final Queue<GatedRequest> listGates = Queue<GatedRequest>();
   int _sequence = 0;
 
   String? getSummaryErrorCode;
@@ -245,10 +265,13 @@ class FakeTransactionsApi implements TransactionsApi {
   @override
   Future<TransactionSummary> getSummary() async {
     calls.add('GET /transactions/summary');
+    final uid = _uid;
+    if (summaryGates.isNotEmpty) {
+      await summaryGates.removeFirst().future;
+    }
     if (getSummaryErrorCode != null) {
       throw BackendFailure(int.tryParse(getSummaryErrorCode!));
     }
-    final uid = _uid;
     var income = 0;
     var expense = 0;
     for (final item in _items(uid)) {
@@ -275,10 +298,25 @@ class FakeTransactionsApi implements TransactionsApi {
       'GET /transactions?type=${type?.apiValue ?? 'all'}&limit=$limit'
       '${cursor == null ? '' : '&cursor=$cursor'}',
     );
+    final uid = _uid;
+    for (final entry in listGates.toList()) {
+      if (entry.where == null ||
+          entry.where!(
+            TransactionsListCall(
+              uid: uid,
+              type: type,
+              limit: limit,
+              cursor: cursor,
+            ),
+          )) {
+        if (!entry.persistent) listGates.remove(entry);
+        await entry.gate.future;
+        break;
+      }
+    }
     if (listErrorCode != null) {
       throw BackendFailure(int.tryParse(listErrorCode!));
     }
-    final uid = _uid;
     final all = _sorted(uid, type);
     var start = 0;
     if (cursor != null) {
