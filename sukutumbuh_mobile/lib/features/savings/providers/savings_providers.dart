@@ -13,6 +13,7 @@ import '../models/queued_savings.dart';
 import '../models/savings_entry.dart';
 import '../models/savings_entry_page.dart';
 import '../models/savings_target.dart';
+import '../utils/savings_format.dart';
 
 /// ID entri/target yang sudah dihapus dari server. Dipakai untuk membersihkan
 /// halaman riwayat tambahan di [SavingsViewController] tanpa menginisialisasi
@@ -48,6 +49,22 @@ class SavingsQueueController extends Notifier<void> {
 
   void _evictFromCache(String id) =>
       ref.read(savingsCacheEvictionProvider.notifier).evict(id);
+
+  /// Perubahan pada data yang sudah ada di server tidak diantrekan: wajib
+  /// online, dan kegagalan jaringan dilaporkan sebagai offline mutation agar
+  /// UI tidak menjanjikan "perubahan disimpan di antrean".
+  Future<void> _serverMutation(Future<void> Function() action) async {
+    if (!await ref.read(connectivityGatewayProvider).isConnected() ||
+        ref.read(offlineStatusProvider).isOffline) {
+      throw const OfflineSavingsMutationFailure();
+    }
+    try {
+      await action();
+    } on BackendFailure catch (error) {
+      if (isNetworkFailure(error)) throw const OfflineSavingsMutationFailure();
+      rethrow;
+    }
+  }
 
   /// Membuang seluruh item antrean entri (setor/tarik/hapus entri) milik satu
   /// target. Dipakai setelah target dihapus di server atau antrean target Gagal
@@ -145,11 +162,11 @@ class SavingsQueueController extends Notifier<void> {
         item.operation == SavingsOperation.createTarget) {
       throw const QueueBusyFailure();
     }
-    await ref.read(savingsApiProvider).updateTarget(
+    await _serverMutation(() => ref.read(savingsApiProvider).updateTarget(
           id,
           name: name.trim(),
           targetAmount: targetAmount,
-        );
+        ));
     _bumpQueue();
     _triggerSync(forceRefresh: true);
   }
@@ -205,7 +222,7 @@ class SavingsQueueController extends Notifier<void> {
       return;
     }
 
-    await ref.read(savingsApiProvider).deleteTarget(id);
+    await _serverMutation(() => ref.read(savingsApiProvider).deleteTarget(id));
     // DELETE server meng-cascade seluruh entri target itu: buang entri antrean
     // yatim agar tidak dikirim setelah targetnya hilang.
     await _dropQueuedEntries(uid, id);
@@ -269,7 +286,7 @@ class SavingsQueueController extends Notifier<void> {
       return;
     }
 
-    await ref.read(savingsApiProvider).deleteEntry(id);
+    await _serverMutation(() => ref.read(savingsApiProvider).deleteEntry(id));
     _evictFromCache(id);
     _bumpQueue();
     _triggerSync(forceRefresh: true);

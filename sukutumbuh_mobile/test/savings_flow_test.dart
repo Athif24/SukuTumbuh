@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sukutumbuh_mobile/features/savings/models/queued_savings.dart';
 import 'package:sukutumbuh_mobile/features/savings/models/savings_entry.dart';
 import 'package:sukutumbuh_mobile/features/savings/models/savings_target.dart';
 import 'package:sukutumbuh_mobile/features/savings/providers/savings_providers.dart';
 import 'package:sukutumbuh_mobile/features/savings/screens/savings_target_detail_screen.dart';
+import 'package:sukutumbuh_mobile/features/savings/utils/savings_format.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/transaction.dart';
 import 'package:sukutumbuh_mobile/shared/widgets/app_button.dart';
 import 'package:sukutumbuh_mobile/shared/widgets/app_text_field.dart';
@@ -443,5 +445,93 @@ void main() {
     expect(await store.readSavingsQueue('uid-1'), isEmpty);
     expect(savingsApi.targetsOf('uid-1').single.name, 'Laptop Baru');
     expect(savingsApi.targetsOf('uid-1').single.targetAmount, 3000000);
+  });
+
+  testWidgets('Offline: hapus setoran/target server tampil pesan khusus; '
+      'hapus item antrean tetap bisa', (tester) async {
+    txApi.seed('uid-1', [income(500000)]);
+    savingsApi.seedTarget('uid-1', target('t-1', 'Liburan', 1000000));
+    savingsApi.seedEntry(
+      'uid-1',
+      entry('e-1', 't-1', SavingsEntryType.deposit, 100000, note: 'Gajian'),
+    );
+    await auth.signInAs('uid-1', name: 'Andi');
+    await pumpApp(tester);
+
+    await openTab(tester, 'Nabung');
+    await tester.tap(find.text('Liburan').first);
+    await settleRoute(tester);
+
+    goOffline();
+    await settle(tester);
+
+    // Hapus entri server: snackbar pesan offline mutation, server & antrean utuh.
+    await tester.tap(find.text('Gajian'));
+    await settle(tester);
+    await tester.tap(find.widgetWithText(ListTile, 'Hapus'));
+    await settle(tester);
+    await tester.tap(find.widgetWithText(FilledButton, 'Hapus'));
+    await settle(tester);
+    expect(find.text(kOfflineSavingsMutationMessage), findsOneWidget);
+    expect(find.text('Tidak ada koneksi. Perubahan disimpan di antrean.'),
+        findsNothing);
+    expect(savingsApi.entriesOf('uid-1', 't-1'), hasLength(1));
+    expect(await store.readSavingsQueue('uid-1'), isEmpty);
+    ScaffoldMessenger.of(
+      tester.element(find.byType(SavingsTargetDetailScreen)),
+    ).clearSnackBars();
+    await settle(tester);
+
+    // Hapus target server: pesan sama, target tidak terhapus.
+    await tester.tap(find.byTooltip('Hapus target'));
+    await settle(tester);
+    await tester.tap(find.widgetWithText(FilledButton, 'Hapus'));
+    await settle(tester);
+    expect(find.text(kOfflineSavingsMutationMessage), findsOneWidget);
+    expect(savingsApi.targetsOf('uid-1'), hasLength(1));
+    expect(await store.readSavingsQueue('uid-1'), isEmpty);
+    ScaffoldMessenger.of(
+      tester.element(find.byType(SavingsTargetDetailScreen)),
+    ).clearSnackBars();
+    await settle(tester);
+
+    // Item yang masih di antrean tetap bisa dihapus saat offline.
+    await popRoute(tester);
+    await createTargetViaUi(tester, 'Laptop', '2000000');
+    await tester.tap(find.text('Laptop').first);
+    await settleRoute(tester);
+    await createEntryViaUi(
+      tester,
+      label: 'Setor',
+      amount: '50000',
+      note: 'DP',
+    );
+    await tester.tap(find.text('DP'));
+    await settle(tester);
+    await tester.tap(find.widgetWithText(ListTile, 'Hapus'));
+    await settle(tester);
+    await tester.tap(find.widgetWithText(FilledButton, 'Hapus'));
+    await settle(tester);
+    expect(find.text('Entri berhasil dihapus'), findsOneWidget);
+    expect(
+      (await store.readSavingsQueue('uid-1'))
+          .where((e) => e.operation == SavingsOperation.createEntry),
+      isEmpty,
+    );
+
+    await popRoute(tester);
+    await tester.tap(find.text('Laptop').first);
+    await settleRoute(tester);
+    await tester.tap(find.byTooltip('Hapus target'));
+    await settle(tester);
+    await tester.tap(find.widgetWithText(FilledButton, 'Hapus'));
+    await settleRoute(tester);
+    expect(find.text('Liburan'), findsWidgets);
+    expect(find.text('Laptop'), findsNothing);
+    expect(
+      (await store.readSavingsQueue('uid-1'))
+          .where((e) => e.operation == SavingsOperation.createTarget),
+      isEmpty,
+    );
   });
 }

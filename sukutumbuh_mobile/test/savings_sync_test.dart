@@ -462,7 +462,8 @@ void main() {
       );
 
       // Mutasi data server langsung API & tidak pernah masuk antrean;
-      // 409 dari server dilempar ke UI.
+      // 409 dari server dilempar ke UI (wajib online).
+      await goOnline();
       h.api.failureFor = (call, id) => call == 'DELETE /savings/entries'
           ? const BackendFailure(
               409,
@@ -685,6 +686,7 @@ void main() {
 
       // Target server dihapus online → seluruh entry antrean miliknya ikut
       // dibuang, tidak ada POST entry yatim saat sinkronisasi berikutnya.
+      await goOnline();
       h.api.calls.clear();
       await controller.deleteTarget(serverTarget.id);
       await h.flush();

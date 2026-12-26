@@ -327,6 +327,19 @@ void main() {
   });
 
   group('format & validasi', () {
+    test('pesan offline tabungan membedakan mutasi server & gagal memuat', () {
+      expect(
+        savingsErrorMessage(const OfflineSavingsMutationFailure()),
+        'Ubah/hapus target atau setoran yang sudah tersimpan di server '
+            'membutuhkan koneksi internet',
+      );
+      expect(
+        savingsErrorMessage(const BackendFailure(null)),
+        'Tidak ada koneksi internet. Coba lagi saat online.',
+      );
+      expect(savingsErrorMessage(null), 'Terjadi kesalahan. Coba lagi.');
+    });
+
     test('rupiah, persen, progres, sisa', () {
       expect(formatRupiah(1250000), 'Rp1.250.000');
       expect(formatRupiah(-50000), '-Rp50.000');

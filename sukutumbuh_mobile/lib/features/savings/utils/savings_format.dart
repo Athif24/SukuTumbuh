@@ -1,6 +1,19 @@
 import '../../auth/data/auth_gateway.dart';
 import '../models/queued_savings.dart';
 
+/// Setara `OfflineMutationFailure` pada transaksi: perubahan target/setoran
+/// yang sudah tersimpan di server wajib online, tidak masuk antrean.
+class OfflineSavingsMutationFailure implements Exception {
+  const OfflineSavingsMutationFailure();
+}
+
+const String kOfflineSavingsMutationMessage =
+    'Ubah/hapus target atau setoran yang sudah tersimpan di server '
+    'membutuhkan koneksi internet';
+
+const String kOfflineSavingsLoadMessage =
+    'Tidak ada koneksi internet. Coba lagi saat online.';
+
 String formatRupiah(int value) {
   final negative = value < 0;
   final digits = value.abs().toString();
@@ -49,9 +62,12 @@ String? validateSavingsNote(String? raw) {
 }
 
 String savingsErrorMessage(Object? error) {
+  if (error is OfflineSavingsMutationFailure) {
+    return kOfflineSavingsMutationMessage;
+  }
   if (error is BackendFailure) {
     if (error.statusCode == null) {
-      return 'Tidak ada koneksi. Perubahan disimpan di antrean.';
+      return kOfflineSavingsLoadMessage;
     }
     if (error.errorCode == 'INSUFFICIENT_SAVINGS') {
       return 'Tabungan target tidak cukup untuk penarikan ini.';
