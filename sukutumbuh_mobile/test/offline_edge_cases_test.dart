@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:sukutumbuh_mobile/features/auth/screens/login_screen.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/queued_transaction.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/transaction.dart';
 import 'package:sukutumbuh_mobile/features/transactions/providers/transactions_providers.dart';
+import 'package:sukutumbuh_mobile/features/transactions/utils/transaction_error_messages.dart';
 import 'package:sukutumbuh_mobile/main.dart';
 import 'package:sukutumbuh_mobile/shared/widgets/app_button.dart';
 import 'package:sukutumbuh_mobile/shared/widgets/app_text_field.dart';
@@ -26,6 +28,17 @@ String location(WidgetTester tester) =>
             as GoRouter)
         .state
         .matchedLocation;
+
+TransactionItem item(String id, String description, int amount,
+        {TransactionType type = TransactionType.expense}) =>
+    TransactionItem(
+      id: id,
+      type: type,
+      amount: amount,
+      description: description,
+      date: '2026-12-26',
+      createdAt: DateTime(2026, 12, 26, 10),
+    );
 
 void main() {
   late FakeAuthGateway auth;
@@ -48,9 +61,14 @@ void main() {
     await Future<void>.delayed(Duration.zero);
   });
 
+  Future<void> settleRoute(WidgetTester tester) async {
+    await tester.pumpAndSettle();
+    await settle(tester);
+  }
+
   Future<void> openTab(WidgetTester tester, String label) async {
     await tester.tap(find.text(label));
-    await settle(tester);
+    await settleRoute(tester);
   }
 
   testWidgets('App tertutup saat mengirim (sending stale) → dikirim sekali saat dibuka lagi',
@@ -315,5 +333,66 @@ void main() {
     // Saldo server = 88000; antrean tidak boleh menambah 12000 lagi.
     expect(find.text('Rp88.000'), findsOneWidget);
     expect(find.text('Rp76.000'), findsNothing);
+  });
+
+  testWidgets('Ubah catatan server offline: banner sejak form dibuka, '
+      'simpan tidak dobel; catatan antrean tanpa banner', (tester) async {
+    await auth.signInAs('uid-1', name: 'Andi');
+    txApi.seed('uid-1', [item('tx-1', 'Kopi server', 20000)]);
+    await tester.pumpWidget(
+      buildTestApp(auth, api, txApi, store, connectivity),
+    );
+    await settle(tester);
+    await openTab(tester, 'Riwayat');
+    expect(find.text('Kopi server'), findsOneWidget);
+
+    connectivity.setConnected(false);
+    api.getMeErrorCode = 'network';
+    txApi.getSummaryErrorCode = 'network';
+    txApi.listErrorCode = 'network';
+    await settle(tester);
+
+    await tester.tap(find.text('Kopi server'));
+    await settleRoute(tester);
+    await tester.tap(find.text('Ubah').last);
+    await settleRoute(tester);
+    expect(location(tester), '/transactions/edit');
+    expect(find.text(kOfflineServerMutationMessage), findsOneWidget);
+    expect(find.byType(ErrorBanner), findsOneWidget);
+
+    await tester.enterText(field('Keterangan'), 'Kopi server ubah');
+    await tester.tap(find.widgetWithText(AppButton, 'Simpan pengeluaran'));
+    await settle(tester);
+    // Pesan tetap satu banner, form tidak ditutup, server tidak berubah.
+    expect(find.text(kOfflineServerMutationMessage), findsOneWidget);
+    expect(find.byType(ErrorBanner), findsOneWidget);
+    expect(location(tester), '/transactions/edit');
+    expect(txApi.itemsOf('uid-1').single.description, 'Kopi server');
+
+    await tester.tap(find.byType(BackButton));
+    await settleRoute(tester);
+    expect(location(tester), '/riwayat');
+
+    // Catatan yang masih di antrean tetap bisa diubah offline tanpa banner.
+    await openTab(tester, 'Catat');
+    await tester.enterText(field('Nominal (Rp)'), '15000');
+    await tester.enterText(field('Keterangan'), 'Kopi antrean');
+    await tester.tap(find.widgetWithText(AppButton, 'Simpan pengeluaran'));
+    await settle(tester);
+    await openTab(tester, 'Riwayat');
+    await tester.tap(find.text('Kopi antrean').first);
+    await settleRoute(tester);
+    await tester.tap(find.text('Ubah').last);
+    await settleRoute(tester);
+    expect(location(tester), '/transactions/edit');
+    expect(find.text(kOfflineServerMutationMessage), findsNothing);
+    expect(find.byType(ErrorBanner), findsNothing);
+    await tester.enterText(field('Keterangan'), 'Kopi antrean ubah');
+    await tester.tap(find.widgetWithText(AppButton, 'Simpan pengeluaran'));
+    await settle(tester);
+    expect(location(tester), '/riwayat');
+    expect(find.text('Kopi antrean ubah'), findsWidgets);
+    expect((await store.readQueue('uid-1')).single.description,
+        'Kopi antrean ubah');
   });
 }

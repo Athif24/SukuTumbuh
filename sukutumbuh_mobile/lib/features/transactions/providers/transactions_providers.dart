@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/offline/offline_providers.dart';
@@ -155,7 +157,8 @@ List<TransactionItem> mergeTransactionItems(
 }) {
   final serverIds = serverItems.map((e) => e.id).toSet();
   final merged = <TransactionItem>[
-    ...serverItems,
+    for (final item in serverItems)
+      if (filter.type == null || item.type == filter.type) item,
     for (final item in queue)
       if (item.status != QueueStatus.pendingDelete &&
           !serverIds.contains(item.id) &&
@@ -648,11 +651,13 @@ class TransactionsListController extends Notifier<TransactionListState> {
       if (generation != _generation || _uid != uid) return;
       _loadedUid = uid;
       final isAll = _filter == TransactionFilter.all;
-      _lastFirstPage = isAll ? page : null;
+      _lastFirstPage = page;
       state = TransactionListState(
-        items: isAll
-            ? mergeTransactionItems(page.items, data.queue)
-            : page.items,
+        items: mergeTransactionItems(
+          page.items,
+          data.queue,
+          filter: _filter,
+        ),
         nextCursor: page.nextCursor,
         isLoading: false,
         isLoadingMore: false,
@@ -665,9 +670,7 @@ class TransactionsListController extends Notifier<TransactionListState> {
       if (generation != _generation || _uid != uid) return;
       final data = await readOfflineView(ref, uid);
       if (generation != _generation || _uid != uid) return;
-      final cached = _filter == TransactionFilter.all
-          ? data.snapshot?.historyFirstPage
-          : null;
+      final cached = data.snapshot?.historyFirstPage;
       if (isNetworkFailure(error) && cached != null) {
         ref.read(offlineStatusProvider.notifier).reportOffline(
               cachedAt: data.snapshot!.cachedAt,
@@ -675,7 +678,11 @@ class TransactionsListController extends Notifier<TransactionListState> {
         _loadedUid = uid;
         _lastFirstPage = cached;
         state = TransactionListState(
-          items: mergeTransactionItems(cached.items, data.queue),
+          items: mergeTransactionItems(
+            cached.items,
+            data.queue,
+            filter: _filter,
+          ),
           isLoading: false,
           hasLoaded: true,
         );
@@ -714,7 +721,7 @@ class TransactionsListController extends Notifier<TransactionListState> {
       final cached = data.snapshot?.historyFirstPage;
       if (cached != null && uid == _uid) {
         _loadedUid = uid;
-        _lastFirstPage = filter == TransactionFilter.all ? cached : null;
+        _lastFirstPage = cached;
         state = TransactionListState(
           items: mergeTransactionItems(
             cached.items,
@@ -779,7 +786,12 @@ class TransactionsListController extends Notifier<TransactionListState> {
     TransactionPage firstPage,
     List<QueuedTransaction> queue,
   ) {
-    if (_filter != TransactionFilter.all) return;
+    if (_filter != TransactionFilter.all) {
+      // firstPage dari sync selalu berisi semua tipe; untuk filter aktif ambil
+      // halaman pertama yang sudah difilter dari server.
+      unawaited(load(force: true));
+      return;
+    }
     _invalidate();
     _loadedUid = _uid;
     _lastFirstPage = firstPage;
@@ -794,11 +806,10 @@ class TransactionsListController extends Notifier<TransactionListState> {
     List<QueuedTransaction> queue, {
     OfflineSnapshot? snapshot,
   }) {
-    if (_filter != TransactionFilter.all) return;
     final base = _lastFirstPage ?? snapshot?.historyFirstPage;
     if (base == null) return;
     state = state.copyWith(
-      items: mergeTransactionItems(base.items, queue),
+      items: mergeTransactionItems(base.items, queue, filter: _filter),
       nextCursor: _lastFirstPage == null ? null : base.nextCursor,
       hasLoaded: true,
     );

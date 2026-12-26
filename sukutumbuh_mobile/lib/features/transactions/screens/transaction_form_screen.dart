@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/offline/offline_providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/date_formatter.dart';
 import '../../../shared/widgets/app_button.dart';
@@ -114,6 +115,16 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
     try {
       final mutation = ref.read(transactionMutationControllerProvider.notifier);
       if (widget.isEdit) {
+        final isQueued = ref.read(offlineQueueLookupProvider).containsKey(
+              widget.initialTransaction!.id,
+            );
+        if (!isQueued &&
+            (!await ref.read(connectivityGatewayProvider).isConnected() ||
+                ref.read(offlineStatusProvider).isOffline)) {
+          if (!mounted) return;
+          setState(() => _errorMessage = kOfflineServerMutationMessage);
+          return;
+        }
         await mutation.update(
           id: widget.initialTransaction!.id,
           type: _type,
@@ -160,6 +171,10 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
     final isIncome = _type == TransactionType.income;
     final activeColor = isIncome ? AppColors.primary : AppColors.error;
     final title = widget.isEdit ? 'Ubah Catatan' : 'Catat Transaksi';
+    final queue = ref.watch(offlineQueueLookupProvider);
+    final serverTransactionOffline = widget.isEdit &&
+        !queue.containsKey(widget.initialTransaction!.id) &&
+        ref.watch(offlineStatusProvider).isOffline;
     final submitLabel =
         isIncome ? 'Simpan pemasukan' : 'Simpan pengeluaran';
 
@@ -185,6 +200,13 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        if (serverTransactionOffline &&
+                            _errorMessage == null) ...[
+                          const ErrorBanner(
+                            message: kOfflineServerMutationMessage,
+                          ),
+                          const SizedBox(height: 16),
+                        ],
                         if (_errorMessage != null) ...[
                           ErrorBanner(message: _errorMessage!),
                           const SizedBox(height: 16),
