@@ -119,6 +119,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   Future<void> _confirmDelete(String email) async {
     _deletePasswordController.clear();
     String? dialogError;
+    final uid = ref.read(authGatewayProvider).currentUser?.uid;
+    final pending =
+        uid == null ? 0 : await ref.read(offlineStoreProvider).pendingCount(uid);
+    if (!mounted) return;
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -133,6 +137,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 'Masukkan sandi untuk mengonfirmasi penghapusan akun '
                 'dan seluruh profil Anda. Tindakan ini tidak dapat dibatalkan.',
               ),
+              if (pending > 0) ...[
+                const SizedBox(height: 12),
+                Text(
+                  'Antrean belum terkirim ($pending catatan, termasuk tabungan) '
+                  'di HP ini juga akan dihapus.',
+                ),
+              ],
               const SizedBox(height: 16),
               if (dialogError != null) ...[
                 ErrorBanner(message: dialogError!),

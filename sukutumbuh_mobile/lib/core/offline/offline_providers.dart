@@ -80,3 +80,19 @@ class QueueRevisionNotifier extends Notifier<int> {
 /// menghitung ulang tanpa menunggu respons jaringan.
 final queueRevisionProvider =
     NotifierProvider<QueueRevisionNotifier, int>(QueueRevisionNotifier.new);
+
+/// Pesan informatif dari sinkronisasi tabungan (mis. antrean hapus tabungan
+/// kena 409 lalu data server dimuat ulang). Dikonsumsi layar tabungan.
+class SavingsSyncNoticeNotifier extends Notifier<String?> {
+  @override
+  String? build() => null;
+
+  void set(String message) => state = message;
+
+  void clear() => state = null;
+}
+
+final savingsSyncNoticeProvider =
+    NotifierProvider<SavingsSyncNoticeNotifier, String?>(
+  SavingsSyncNoticeNotifier.new,
+);

@@ -6,6 +6,11 @@ import 'package:uuid/uuid.dart';
 import '../../../core/offline/offline_providers.dart';
 import '../../auth/data/auth_gateway.dart';
 import '../../auth/providers/auth_providers.dart';
+import '../../savings/models/queued_savings.dart';
+import '../../savings/models/savings_entry.dart';
+import '../../savings/models/savings_entry_page.dart';
+import '../../savings/models/savings_target.dart';
+import '../../savings/utils/savings_format.dart';
 import '../models/offline_snapshot.dart';
 import '../models/queued_transaction.dart';
 import '../models/transaction.dart';
@@ -51,6 +56,7 @@ class OfflineSyncController extends Notifier<void> {
   }
 
   bool _isCurrent(String uid, int generation) =>
+      ref.mounted &&
       generation == _generation &&
       ref.read(authGatewayProvider).currentUser?.uid == uid;
 
@@ -104,6 +110,7 @@ class OfflineSyncController extends Notifier<void> {
   }) async {
     final store = ref.read(offlineStoreProvider);
     final api = ref.read(transactionsApiProvider);
+    final savingsApi = ref.read(savingsApiProvider);
 
     if (!await ref.read(connectivityGatewayProvider).isConnected()) {
       ref.read(offlineStatusProvider.notifier).reportOffline();
@@ -113,16 +120,29 @@ class OfflineSyncController extends Notifier<void> {
 
     if (!_staleResetDone) {
       await store.resetStaleSending(uid);
+      await store.resetStaleSavingsSending(uid);
       _staleResetDone = true;
     }
     final queue = await store.readQueue(uid);
     final pendingDeletes = await store.readPendingDelete(uid);
-    if (queue.isEmpty && pendingDeletes.isEmpty && !forceRefresh) return;
+    final savingsQueue = await store.readSavingsQueue(uid);
+    final savingsPendingDeletes = await store.readSavingsPendingDelete(uid);
+    if (queue.isEmpty &&
+        pendingDeletes.isEmpty &&
+        savingsQueue.isEmpty &&
+        savingsPendingDeletes.isEmpty &&
+        !forceRefresh) {
+      return;
+    }
     if (!_isCurrent(uid, generation)) return;
 
     final confirmed = <({String id, int revision})>[];
+    final confirmedSavings = <({String id, int revision})>[];
     var hadError = false;
     var offline = false;
+    var savingsRefreshRequested = false;
+    var waitingForQueuedTarget = false;
+    var sentTargetThisRun = false;
 
     for (final item in queue) {
       if (!_isCurrent(uid, generation)) return;
@@ -216,28 +236,227 @@ class OfflineSyncController extends Notifier<void> {
       }
     }
 
+    // --- Antrean tabungan: DELETE tertunda LEBIH DULU sebelum POST ---
+    // `requestDeleteSavings` tidak mengubah `operation`, jadi endpoint DELETE
+    // ditentukan dari operation asli (create*/delete*).
+    if (!offline) {
+      for (final item in savingsPendingDeletes) {
+        if (!_isCurrent(uid, generation)) return;
+        final entryDelete = item.operation == SavingsOperation.createEntry ||
+            item.operation == SavingsOperation.deleteEntry;
+        try {
+          if (entryDelete) {
+            await savingsApi.deleteEntry(item.id);
+          } else {
+            await savingsApi.deleteTarget(item.targetId);
+          }
+          if (!_isCurrent(uid, generation)) return;
+          confirmedSavings.add((id: item.id, revision: item.revision));
+        } on BackendFailure catch (e) {
+          if (!_isCurrent(uid, generation)) return;
+          if (e.statusCode == 404) {
+            // Sudah terhapus di server (mis. cascade saat target dihapus).
+            confirmedSavings.add((id: item.id, revision: item.revision));
+            continue;
+          }
+          if (e.statusCode == 400 || e.statusCode == 409) {
+            // Server menolak penghapusan (mis. 409 INSUFFICIENT_SAVINGS):
+            // keluarkan dari antrean, muat ulang data server, jangan tahan
+            // antrean lain.
+            confirmedSavings.add((id: item.id, revision: item.revision));
+            savingsRefreshRequested = true;
+            hadError = true;
+            ref.read(savingsSyncNoticeProvider.notifier).set(
+                  savingsErrorMessage(e),
+                );
+            continue;
+          }
+          hadError = true;
+          if (e.statusCode == null) offline = true;
+          break;
+        }
+      }
+    }
+
+    // --- Antrean tabungan: POST target / entry berurutan sesuai seq ---
+    if (!offline) {
+      final queuedTargetIds = savingsQueue
+          .where((q) =>
+              q.operation == SavingsOperation.createTarget && !q.isPendingDelete)
+          .map((q) => q.id)
+          .toSet();
+
+      for (final item in savingsQueue) {
+        if (!_isCurrent(uid, generation)) return;
+        if (item.status == QueueStatus.failed ||
+            item.status == QueueStatus.pendingDelete) {
+          continue;
+        }
+        if (item.serverConfirmed) {
+          // POST sudah sukses, hanya snapshot yang gagal.
+          confirmedSavings.add((id: item.id, revision: item.revision));
+          continue;
+        }
+        if (item.operation != SavingsOperation.createTarget &&
+            item.operation != SavingsOperation.createEntry) {
+          continue;
+        }
+
+        final revision = await store.markSavingsSending(
+          uid,
+          item.id,
+          expectedRevision: item.revision,
+        );
+        if (revision == null) continue;
+        final inFlight = item.copyWith(
+          status: QueueStatus.sending,
+          attempted: true,
+          revision: revision,
+        );
+        _bumpQueue();
+
+        try {
+          if (inFlight.operation == SavingsOperation.createTarget) {
+            await savingsApi.createTarget(
+              name: inFlight.name,
+              targetAmount: inFlight.targetAmount,
+              id: inFlight.id,
+            );
+            sentTargetThisRun = true;
+          } else {
+            await savingsApi.createEntry(
+              inFlight.targetId,
+              type: SavingsEntryType.fromApi(inFlight.type),
+              amount: inFlight.amount,
+              note: inFlight.note,
+              date: inFlight.date,
+              id: inFlight.id,
+            );
+          }
+          if (!_isCurrent(uid, generation)) return;
+          confirmedSavings.add((id: inFlight.id, revision: revision));
+        } on BackendFailure catch (e) {
+          if (!_isCurrent(uid, generation)) return;
+          final retryable = e.statusCode == null ||
+              e.statusCode == 401 ||
+              (e.statusCode ?? 0) >= 500;
+          if (retryable) {
+            await store.markSavingsPending(
+              uid,
+              inFlight.id,
+              expectedRevision: revision,
+            );
+            _bumpQueue();
+            hadError = true;
+            if (e.statusCode == null) offline = true;
+            break;
+          }
+          if (e.statusCode == 404 &&
+              inFlight.operation == SavingsOperation.createEntry) {
+            if (queuedTargetIds.contains(inFlight.targetId)) {
+              // Target masih di antrean → tunggu target terkirim lebih dulu.
+              await store.markSavingsPending(
+                uid,
+                inFlight.id,
+                expectedRevision: revision,
+              );
+              _bumpQueue();
+              waitingForQueuedTarget = true;
+              continue;
+            }
+            await store.markSavingsFailed(
+              uid,
+              inFlight.id,
+              expectedRevision: revision,
+              kind: SavingsFailureCode.targetDeleted,
+              reason: 'Target sudah dihapus di server',
+            );
+            _bumpQueue();
+            continue;
+          }
+          final kind = switch (e.statusCode) {
+            409 => switch (e.errorCode) {
+                'ID_CONFLICT' => SavingsFailureCode.idConflict,
+                'INSUFFICIENT_SAVINGS' => SavingsFailureCode.insufficientSavings,
+                _ => SavingsFailureCode.other,
+              },
+            400 => SavingsFailureCode.badRequest,
+            _ => SavingsFailureCode.badRequest,
+          };
+          await store.markSavingsFailed(
+            uid,
+            inFlight.id,
+            expectedRevision: revision,
+            kind: kind,
+            reason: e.errorMessage,
+          );
+          _bumpQueue();
+        }
+      }
+    }
+
     if (offline) {
       ref.read(offlineStatusProvider.notifier).reportOffline();
     }
 
-    final needSnapshot = confirmed.isNotEmpty || forceRefresh;
+    final needSnapshot = confirmed.isNotEmpty ||
+        confirmedSavings.isNotEmpty ||
+        forceRefresh ||
+        savingsRefreshRequested;
     if (!needSnapshot) return;
+
+    // Jangan menyentuh API /savings bila tidak ada aktivitas tabungan; bagian
+    // cache tabungan yang lama tetap dipertahankan.
+    final needSavingsSnapshot = forceRefresh ||
+        confirmedSavings.isNotEmpty ||
+        savingsRefreshRequested ||
+        savingsQueue.isNotEmpty ||
+        savingsPendingDeletes.isNotEmpty;
 
     OfflineSnapshot? snapshot;
     if (!offline) {
       try {
-        final results = await Future.wait([
+        final previousSnapshot = needSavingsSnapshot
+            ? null
+            : await store.readSnapshot(uid);
+        final futures = <Future<Object>>[
           api.getSummary(),
           api.listTransactions(limit: kRecentTransactionsLimit),
           api.listTransactions(limit: kTransactionsPageLimit),
-        ]);
+        ];
+        if (needSavingsSnapshot) futures.add(savingsApi.getTargets());
+        final results = await Future.wait(futures);
         if (!_isCurrent(uid, generation)) return;
         final recentPage = results[1] as TransactionPage;
         final historyPage = results[2] as TransactionPage;
+        final savingsTargets = needSavingsSnapshot
+            ? results[3] as List<SavingsTarget>
+            : null;
+        // Cache hanya halaman pertama riwayat tiap target; halaman berikutnya
+        // dimuat online saat pengguna membuka detail target.
+        final entryPages = <String, SavingsEntryPage>{};
+        if (savingsTargets != null) {
+          await Future.wait(savingsTargets.map((target) async {
+            try {
+              entryPages[target.id] = await savingsApi.listEntries(
+                target.id,
+                limit: kTransactionsPageLimit,
+              );
+            } on BackendFailure catch (e) {
+              if (e.statusCode == 404) return;
+              rethrow;
+            }
+          }));
+        }
+        if (!_isCurrent(uid, generation)) return;
         snapshot = OfflineSnapshot(
           summary: results[0] as TransactionSummary,
           recent: recentPage.items,
           historyFirstPage: historyPage,
+          savingsTargets: savingsTargets ?? previousSnapshot?.savingsTargets,
+          savingsEntryFirstPages: savingsTargets == null
+              ? previousSnapshot?.savingsEntryFirstPages
+              : entryPages,
           cachedAt: DateTime.now(),
         );
       } on BackendFailure catch (e) {
@@ -263,6 +482,13 @@ class OfflineSyncController extends Notifier<void> {
           expectedRevision: entry.revision,
         );
       }
+      for (final entry in confirmedSavings) {
+        await store.markSavingsServerConfirmed(
+          uid,
+          entry.id,
+          expectedRevision: entry.revision,
+        );
+      }
       _bumpQueue();
       return;
     }
@@ -272,17 +498,30 @@ class OfflineSyncController extends Notifier<void> {
       for (final entry in confirmed) {
         await txn.removeQueued(uid, entry.id, expectedRevision: entry.revision);
       }
+      for (final entry in confirmedSavings) {
+        await txn.removeQueuedSavings(
+          uid,
+          entry.id,
+          expectedRevision: entry.revision,
+        );
+      }
       await txn.saveSnapshot(uid, freshSnapshot);
     });
     if (!_isCurrent(uid, generation)) return;
     _bumpQueue();
     final remainingQueue = await store.readQueue(uid);
+    final remainingSavingsQueue = await store.readSavingsQueue(uid);
     ref.read(offlineStatusProvider.notifier).reportOnline(
           syncedAt: freshSnapshot.cachedAt,
           cachedAt: freshSnapshot.cachedAt,
         );
-    _applySnapshotToControllers(freshSnapshot, remainingQueue);
-    if (!hadError && !offline) {
+    _applySnapshotToControllers(
+      freshSnapshot,
+      remainingQueue,
+      remainingSavingsQueue,
+    );
+    if (!offline &&
+        (!hadError || (waitingForQueuedTarget && sentTargetThisRun))) {
       _resyncRequested = true;
     }
   }
@@ -290,10 +529,12 @@ class OfflineSyncController extends Notifier<void> {
   void _applySnapshotToControllers(
     OfflineSnapshot snapshot,
     List<QueuedTransaction> queue,
+    List<SavingsQueueItem> savingsQueue,
   ) {
     ref.read(transactionSummaryControllerProvider.notifier).applyServerData(
           snapshot.summary!,
           queue,
+          savingsQueue: savingsQueue,
         );
     ref.read(recentTransactionsControllerProvider.notifier).applyServerData(
           snapshot.recent!,
