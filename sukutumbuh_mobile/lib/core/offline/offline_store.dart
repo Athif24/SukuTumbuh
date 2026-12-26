@@ -1,3 +1,4 @@
+import '../../features/savings/models/queued_savings.dart';
 import '../../features/transactions/models/offline_snapshot.dart';
 import '../../features/transactions/models/queued_transaction.dart';
 import '../../features/transactions/models/transaction.dart';
@@ -114,12 +115,98 @@ abstract class OfflineStore {
 
   Future<List<QueuedTransaction>> readPendingDelete(String uid);
 
-  /// Jumlah catatan antrean yang belum terselesaikan (termasuk `failed`,
-  /// tidak termasuk `pendingDelete`) untuk peringatan saat logout.
+  /// Jumlah catatan antrean transaksi + tabungan yang belum terselesaikan
+  /// (termasuk `failed`, tidak termasuk `pendingDelete`) untuk peringatan saat
+  /// logout / hapus akun.
   Future<int> pendingCount(String uid);
 
   /// Reset baris `sending` yang tertinggal saat aplikasi ditutup di tengah POST.
   Future<void> resetStaleSending(String uid);
+
+  // --- Antrean tabungan (tabel terpisah, tidak mencampur outbox transaksi) ---
+
+  /// Antrean tabungan tampil/aktif; `pendingDelete` disembunyikan.
+  /// Diurutkan berdasarkan `seq` (urutan dibuat).
+  Future<List<SavingsQueueItem>> readSavingsQueue(
+    String uid, {
+    bool includePendingDelete = false,
+  });
+
+  Future<SavingsQueueItem?> getQueuedSavings(String uid, String id);
+
+  /// Menambah catatan tabungan baru dengan status `pending`, `revision = 1`,
+  /// dan `seq` monotonik yang ditetapkan store.
+  Future<SavingsQueueItem> enqueueSavings({
+    required String uid,
+    required String id,
+    required SavingsOperation operation,
+    required String targetId,
+    required Map<String, dynamic> payload,
+    required DateTime now,
+    String? entryId,
+    bool attempted = false,
+  });
+
+  Future<int?> markSavingsSending(
+    String uid,
+    String id, {
+    required int expectedRevision,
+  });
+
+  Future<bool> markSavingsPending(
+    String uid,
+    String id, {
+    required int expectedRevision,
+  });
+
+  /// POST sudah dikonfirmasi server (201/200) namun snapshot gagal diambil.
+  Future<bool> markSavingsServerConfirmed(
+    String uid,
+    String id, {
+    required int expectedRevision,
+  });
+
+  Future<bool> markSavingsFailed(
+    String uid,
+    String id, {
+    required int expectedRevision,
+    required SavingsFailureCode kind,
+    String? reason,
+  });
+
+  /// Ubah payload target di antrean (atau perbaiki item gagal dengan UUID baru
+  /// untuk `ID_CONFLICT`). Tidak dipakai untuk data yang sudah di server.
+  Future<bool> updateQueuedSavings(
+    String uid,
+    String id, {
+    required int expectedRevision,
+    Map<String, dynamic>? payload,
+    String? newId,
+    bool resetToPending = false,
+    bool clearAttempted = false,
+    bool clearServerConfirmed = false,
+    DateTime? now,
+  });
+
+  /// Permintaan hapus item antrean tabungan:
+  /// - belum pernah `attempted` → buang lokal (return `true`);
+  /// - sudah `attempted` → `pending_delete` untuk DELETE saat online (`false`);
+  /// - sedang `sending` → ditolak (`null`).
+  Future<bool?> requestDeleteSavings(
+    String uid,
+    String id, {
+    int? expectedRevision,
+  });
+
+  Future<bool> removeQueuedSavings(
+    String uid,
+    String id, {
+    int? expectedRevision,
+  });
+
+  Future<List<SavingsQueueItem>> readSavingsPendingDelete(String uid);
+
+  Future<void> resetStaleSavingsSending(String uid);
 
   /// Hapus seluruh cache & antrean milik satu akun (hapus akun).
   Future<void> clearAccount(String uid);

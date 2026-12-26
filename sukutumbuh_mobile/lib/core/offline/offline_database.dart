@@ -4,10 +4,11 @@ import 'package:sqflite/sqflite.dart';
 /// `onUpgrade` menambahkan kolom baru tanpa menghapus data yang sudah ada.
 class OfflineDatabase {
   static const String fileName = 'sukutumbuh_offline.db';
-  static const int version = 2;
+  static const int version = 3;
 
   static const String tableCache = 'cache';
   static const String tableOutbox = 'outbox';
+  static const String tableSavingsOutbox = 'savings_outbox';
 
   static Database? _instance;
 
@@ -76,6 +77,8 @@ class OfflineDatabase {
       CREATE INDEX idx_outbox_uid_status_created
         ON outbox (account_uid, status, created_at_ms)
     ''');
+
+    await _createSavingsOutbox(db);
   }
 
   static Future<void> onUpgrade(
@@ -91,5 +94,41 @@ class OfflineDatabase {
         );
       }
     }
+    if (oldVersion < 3) {
+      await _createSavingsOutbox(db);
+    }
+  }
+
+  /// Tabel antrean tabungan ditambahkan secara additive (v2 → v3) tanpa
+  /// menyentuh `cache` maupun `outbox` transaksi yang sudah ada.
+  static Future<void> _createSavingsOutbox(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS savings_outbox (
+        id               TEXT PRIMARY KEY,
+        account_uid      TEXT NOT NULL,
+        operation        TEXT NOT NULL CHECK (
+          operation IN ('create_target', 'delete_target', 'create_entry', 'delete_entry')
+        ),
+        target_id        TEXT NOT NULL,
+        entry_id         TEXT,
+        payload          TEXT NOT NULL DEFAULT '{}',
+        status           TEXT NOT NULL CHECK (
+          status IN ('pending', 'sending', 'failed', 'pending_delete')
+        ),
+        attempted        INTEGER NOT NULL DEFAULT 0,
+        server_confirmed INTEGER NOT NULL DEFAULT 0,
+        failure_code     TEXT,
+        failure_reason   TEXT,
+        revision         INTEGER NOT NULL DEFAULT 1,
+        seq              INTEGER NOT NULL,
+        created_at_ms    INTEGER NOT NULL,
+        updated_at_ms    INTEGER NOT NULL
+      )
+    ''');
+
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_savings_outbox_uid_status_seq
+        ON savings_outbox (account_uid, status, seq)
+    ''');
   }
 }

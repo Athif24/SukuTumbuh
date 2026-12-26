@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:sukutumbuh_mobile/core/offline/offline_database.dart';
 import 'package:sukutumbuh_mobile/core/offline/sqflite_offline_store.dart';
+import 'package:sukutumbuh_mobile/features/savings/models/queued_savings.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/offline_snapshot.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/queued_transaction.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/transaction.dart';
@@ -463,5 +464,297 @@ void main() {
     final migrated = await SqfliteOfflineStore(upgraded).getQueued(uidA, 'warisan');
     expect(migrated!.description, 'Kopi lama');
     expect(migrated.serverConfirmed, isFalse);
+  });
+
+  group('antrean tabungan (v3 additive)', () {
+    Future<SavingsQueueItem> seedSavings({
+      String uid = uidA,
+      String id = 'sav-1',
+      SavingsOperation operation = SavingsOperation.createEntry,
+      String targetId = 'target-1',
+      String? entryId,
+      Map<String, dynamic>? payload,
+      QueueStatus status = QueueStatus.pending,
+      bool attempted = false,
+      bool serverConfirmed = false,
+      SavingsFailureCode? failureCode,
+      int revision = 1,
+      int? seq,
+    }) async {
+      await store.enqueueSavings(
+        uid: uid,
+        id: id,
+        operation: operation,
+        targetId: targetId,
+        entryId: entryId,
+        payload: payload ??
+            <String, dynamic>{
+              'type': 'deposit',
+              'amount': 25000,
+              'note': '',
+              'date': '2026-12-26',
+            },
+        now: now,
+      );
+      if (status != QueueStatus.pending ||
+          attempted ||
+          serverConfirmed ||
+          failureCode != null ||
+          revision != 1 ||
+          seq != null) {
+        await db.update(
+          OfflineDatabase.tableSavingsOutbox,
+          <String, Object?>{
+            'status': status.dbValue,
+            'attempted': attempted ? 1 : 0,
+            'server_confirmed': serverConfirmed ? 1 : 0,
+            'failure_code': failureCode?.dbValue,
+            'revision': revision,
+            'seq': ?seq,
+          },
+          where: 'account_uid = ? AND id = ?',
+          whereArgs: [uid, id],
+        );
+      }
+      return (await store.getQueuedSavings(uid, id))!;
+    }
+
+    test('skema v3 membuat savings_outbox dengan kolom dan indeks', () async {
+      final versionRows = await db.rawQuery('PRAGMA user_version');
+      expect(versionRows.first['user_version'], 3);
+
+      final tables = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
+      );
+      expect(
+        tables.map((r) => r['name']),
+        contains(OfflineDatabase.tableSavingsOutbox),
+      );
+
+      final columns = await db.rawQuery(
+        'PRAGMA table_info(savings_outbox)',
+      );
+      final columnNames = columns.map((r) => r['name']).toList();
+      for (final expected in [
+        'id',
+        'account_uid',
+        'operation',
+        'target_id',
+        'entry_id',
+        'payload',
+        'status',
+        'attempted',
+        'server_confirmed',
+        'failure_code',
+        'failure_reason',
+        'revision',
+        'seq',
+        'created_at_ms',
+        'updated_at_ms',
+      ]) {
+        expect(columnNames, contains(expected), reason: 'kolom $expected');
+      }
+
+      final indexes = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'index'",
+      );
+      expect(
+        indexes.map((r) => r['name']),
+        contains('idx_savings_outbox_uid_status_seq'),
+      );
+    });
+
+    test('seq monotonik, filter uid, pendingCount dan clearAccount', () async {
+      await seed();
+      final first = await seedSavings(id: 's-1');
+      final second = await seedSavings(id: 's-2');
+      expect(first.seq, 1);
+      expect(second.seq, 2);
+      await seedSavings(uid: uidB, id: 'b-s-1');
+
+      expect((await store.readSavingsQueue(uidA)).map((e) => e.id).toList(),
+          ['s-1', 's-2']);
+      expect((await store.readSavingsQueue(uidB)).map((e) => e.id).toList(),
+          ['b-s-1']);
+      expect(await store.pendingCount(uidA), 3); // 1 transaksi + 2 tabungan
+      expect(await store.pendingCount(uidB), 1);
+      expect(await store.getQueuedSavings(uidB, 's-1'), isNull);
+
+      await store.resetStaleSavingsSending(uidA);
+      await store.clearAccount(uidA);
+      expect(await store.readSavingsQueue(uidA), isEmpty);
+      expect(await store.readQueue(uidA), isEmpty);
+      expect((await store.readSavingsQueue(uidB)).map((e) => e.id).toList(),
+          ['b-s-1']);
+    });
+
+    test('CAS markSavingsSending/Failed/ServerConfirmed dan updateQueuedSavings',
+        () async {
+      await seedSavings();
+      expect(
+        await store.markSavingsSending(uidA, 'sav-1', expectedRevision: 1),
+        2,
+      );
+      expect(
+        await store.markSavingsSending(uidA, 'sav-1', expectedRevision: 1),
+        isNull,
+      );
+      expect(
+        await store.markSavingsFailed(
+          uidB,
+          'sav-1',
+          expectedRevision: 2,
+          kind: SavingsFailureCode.insufficientSavings,
+        ),
+        isFalse,
+      );
+      expect(
+        await store.markSavingsFailed(
+          uidA,
+          'sav-1',
+          expectedRevision: 2,
+          kind: SavingsFailureCode.insufficientSavings,
+          reason: 'Saldo tidak cukup',
+        ),
+        isTrue,
+      );
+      final failed = (await store.getQueuedSavings(uidA, 'sav-1'))!;
+      expect(failed.status, QueueStatus.failed);
+      expect(failed.failureCode, SavingsFailureCode.insufficientSavings);
+      expect(failed.failureReason, 'Saldo tidak cukup');
+      expect(
+        await store.updateQueuedSavings(
+          uidA,
+          'sav-1',
+          expectedRevision: 2,
+          payload: {'amount': 10000},
+        ),
+        isFalse,
+      );
+      expect(
+        await store.updateQueuedSavings(
+          uidA,
+          'sav-1',
+          expectedRevision: 2,
+          payload: {'amount': 10000},
+          resetToPending: true,
+        ),
+        isTrue,
+      );
+      expect((await store.getQueuedSavings(uidA, 'sav-1'))!.amount, 10000);
+      expect(
+        await store.markSavingsSending(uidA, 'sav-1', expectedRevision: 3),
+        4,
+      );
+      expect(
+        await store.markSavingsServerConfirmed(
+          uidA,
+          'sav-1',
+          expectedRevision: 4,
+        ),
+        isTrue,
+      );
+      final confirmed = (await store.getQueuedSavings(uidA, 'sav-1'))!;
+      expect(confirmed.status, QueueStatus.pending);
+      expect(confirmed.attempted, isTrue);
+      expect(confirmed.serverConfirmed, isTrue);
+      expect(confirmed.revision, 4);
+    });
+
+    test('requestDeleteSavings: belum attempted buang lokal, attempted tertunda',
+        () async {
+      await seedSavings(id: 'local', attempted: false);
+      expect(await store.requestDeleteSavings(uidA, 'local'), isTrue);
+      expect(await store.getQueuedSavings(uidA, 'local'), isNull);
+
+      await seedSavings(
+        id: 'sent',
+        operation: SavingsOperation.deleteEntry,
+        targetId: 't-1',
+        entryId: 'srv-e-1',
+        attempted: true,
+        revision: 2,
+      );
+      expect(await store.requestDeleteSavings(uidA, 'sent'), isFalse);
+      expect(await store.readSavingsQueue(uidA), isEmpty);
+      expect(await store.pendingCount(uidA), 0);
+      final pending = await store.readSavingsPendingDelete(uidA);
+      expect(pending.map((e) => e.id), ['sent']);
+      expect(pending.single.status, QueueStatus.pendingDelete);
+      expect(await store.removeQueuedSavings(uidA, 'sent', expectedRevision: 3),
+          isTrue);
+      expect(await store.readSavingsPendingDelete(uidA), isEmpty);
+    });
+
+    test('resetStaleSavingsSending mengembalikan sending ke pending', () async {
+      await seedSavings(
+        status: QueueStatus.sending,
+        attempted: true,
+        revision: 2,
+      );
+      expect((await store.getQueuedSavings(uidA, 'sav-1'))!.status,
+          QueueStatus.sending);
+      await store.resetStaleSavingsSending(uidA);
+      final reset = (await store.getQueuedSavings(uidA, 'sav-1'))!;
+      expect(reset.status, QueueStatus.pending);
+      expect(reset.revision, 3);
+      expect(reset.attempted, isTrue);
+    });
+
+    test('migrasi v2 → v3 menambah savings_outbox tanpa hilang data lama',
+        () async {
+      final path = '${tempDir.path}/migration-v3.db';
+      await db.close();
+      final v2 = await openDatabase(
+        path,
+        version: 2,
+        onCreate: (db, version) async {
+          await OfflineDatabase.onCreate(db, 2);
+        },
+      );
+      await v2.insert('cache', {
+        'account_uid': uidA,
+        'key': 'snapshot',
+        'payload': '{"warisan":true}',
+        'updated_at_ms': now.millisecondsSinceEpoch,
+      });
+      await v2.insert('outbox', {
+        'id': 'tx-warisan',
+        'account_uid': uidA,
+        'type': 'expense',
+        'amount': 10000,
+        'description': 'Kopi lama',
+        'date': '2026-12-26',
+        'status': 'pending',
+        'attempted': 0,
+        'server_confirmed': 0,
+        'revision': 1,
+        'created_at_ms': now.millisecondsSinceEpoch,
+        'updated_at_ms': now.millisecondsSinceEpoch,
+      });
+      await v2.close();
+
+      final upgraded = await OfflineDatabase.open(path: path);
+      addTearDown(upgraded.close);
+      final migratedStore = SqfliteOfflineStore(upgraded);
+      expect(await migratedStore.readCache(uidA, 'snapshot'), '{"warisan":true}');
+      expect((await migratedStore.getQueued(uidA, 'tx-warisan'))!.description,
+          'Kopi lama');
+      final tables = await upgraded.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table'",
+      );
+      expect(tables.map((r) => r['name']),
+          contains(OfflineDatabase.tableSavingsOutbox));
+      await migratedStore.enqueueSavings(
+        uid: uidA,
+        id: 'sav-baru',
+        operation: SavingsOperation.createTarget,
+        targetId: 'sav-baru',
+        payload: {'name': 'Liburan', 'targetAmount': 500000},
+        now: now,
+      );
+      expect((await migratedStore.getQueuedSavings(uidA, 'sav-baru'))!.seq, 1);
+      expect(await migratedStore.pendingCount(uidA), 2);
+    });
   });
 }

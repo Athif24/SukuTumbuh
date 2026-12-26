@@ -9,6 +9,7 @@ import 'package:sukutumbuh_mobile/features/home/data/profile_api.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/offline_snapshot.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/queued_transaction.dart';
 import 'package:sukutumbuh_mobile/features/home/models/profile.dart';
+import 'package:sukutumbuh_mobile/features/savings/models/queued_savings.dart';
 import 'package:sukutumbuh_mobile/features/transactions/data/transactions_api.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/transaction.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/transaction_page.dart';
@@ -236,6 +237,8 @@ class FakeConnectivityGateway implements ConnectivityGateway {
 class FakeOfflineStore implements OfflineStore {
   final Map<String, String> _cache = {};
   final Map<String, QueuedTransaction> _outbox = {};
+  final Map<String, SavingsQueueItem> _savingsOutbox = {};
+  int _savingsSeq = 0;
   Completer<void>? _txnTail;
 
   String _cacheKey(String uid, String key) => '$uid|$key';
@@ -535,7 +538,7 @@ class FakeOfflineStore implements OfflineStore {
 
   @override
   Future<int> pendingCount(String uid) async =>
-      (await readQueue(uid)).length;
+      (await readQueue(uid)).length + (await readSavingsQueue(uid)).length;
 
   @override
   Future<void> resetStaleSending(String uid) async {
@@ -552,10 +555,275 @@ class FakeOfflineStore implements OfflineStore {
   }
 
   @override
+  Future<List<SavingsQueueItem>> readSavingsQueue(
+    String uid, {
+    bool includePendingDelete = false,
+  }) async {
+    final list = _savingsOutbox.values
+        .where(
+          (e) =>
+              e.accountUid == uid &&
+              (includePendingDelete || e.status != QueueStatus.pendingDelete),
+        )
+        .toList()
+      ..sort((a, b) {
+        final cmp = a.seq.compareTo(b.seq);
+        return cmp != 0 ? cmp : a.id.compareTo(b.id);
+      });
+    return list;
+  }
+
+  @override
+  Future<SavingsQueueItem?> getQueuedSavings(String uid, String id) async {
+    final item = _savingsOutbox[id];
+    return item != null && item.accountUid == uid ? item : null;
+  }
+
+  @override
+  Future<SavingsQueueItem> enqueueSavings({
+    required String uid,
+    required String id,
+    required SavingsOperation operation,
+    required String targetId,
+    required Map<String, dynamic> payload,
+    required DateTime now,
+    String? entryId,
+    bool attempted = false,
+  }) async {
+    final item = SavingsQueueItem(
+      id: id,
+      accountUid: uid,
+      operation: operation,
+      targetId: targetId,
+      entryId: entryId,
+      payload: payload,
+      status: QueueStatus.pending,
+      attempted: attempted,
+      revision: 1,
+      seq: ++_savingsSeq,
+      createdAt: now,
+      updatedAt: now,
+    );
+    _savingsOutbox[id] = item;
+    return item;
+  }
+
+  /// Helper untuk menyiapkan baris antrean tabungan dengan status/revisi tertentu.
+  void seedSavings(SavingsQueueItem item) {
+    _savingsOutbox[item.id] = item;
+    if (item.seq > _savingsSeq) _savingsSeq = item.seq;
+  }
+
+  @override
+  Future<int?> markSavingsSending(
+    String uid,
+    String id, {
+    required int expectedRevision,
+  }) async {
+    final current = await getQueuedSavings(uid, id);
+    if (current == null ||
+        current.revision != expectedRevision ||
+        !(current.status == QueueStatus.pending ||
+            current.status == QueueStatus.failed)) {
+      return null;
+    }
+    _savingsOutbox[id] = current.copyWith(
+      status: QueueStatus.sending,
+      attempted: true,
+      revision: expectedRevision + 1,
+      clearFailure: true,
+      clearFailureReason: true,
+      updatedAt: DateTime.now(),
+    );
+    return expectedRevision + 1;
+  }
+
+  @override
+  Future<bool> markSavingsPending(
+    String uid,
+    String id, {
+    required int expectedRevision,
+  }) async {
+    final current = await getQueuedSavings(uid, id);
+    if (current == null ||
+        current.revision != expectedRevision ||
+        !(current.status == QueueStatus.pending ||
+            current.status == QueueStatus.sending)) {
+      return false;
+    }
+    _savingsOutbox[id] = current.copyWith(
+      status: QueueStatus.pending,
+      clearFailure: true,
+      clearFailureReason: true,
+      updatedAt: DateTime.now(),
+    );
+    return true;
+  }
+
+  @override
+  Future<bool> markSavingsServerConfirmed(
+    String uid,
+    String id, {
+    required int expectedRevision,
+  }) async {
+    final current = await getQueuedSavings(uid, id);
+    if (current == null ||
+        current.revision != expectedRevision ||
+        current.status != QueueStatus.sending) {
+      return false;
+    }
+    _savingsOutbox[id] = current.copyWith(
+      status: QueueStatus.pending,
+      attempted: true,
+      serverConfirmed: true,
+      clearFailure: true,
+      clearFailureReason: true,
+      updatedAt: DateTime.now(),
+    );
+    return true;
+  }
+
+  @override
+  Future<bool> markSavingsFailed(
+    String uid,
+    String id, {
+    required int expectedRevision,
+    required SavingsFailureCode kind,
+    String? reason,
+  }) async {
+    final current = await getQueuedSavings(uid, id);
+    if (current == null ||
+        current.revision != expectedRevision ||
+        current.status != QueueStatus.sending) {
+      return false;
+    }
+    _savingsOutbox[id] = current.copyWith(
+      status: QueueStatus.failed,
+      failureCode: kind,
+      failureReason: reason,
+      updatedAt: DateTime.now(),
+    );
+    return true;
+  }
+
+  @override
+  Future<bool> updateQueuedSavings(
+    String uid,
+    String id, {
+    required int expectedRevision,
+    Map<String, dynamic>? payload,
+    String? newId,
+    bool resetToPending = false,
+    bool clearAttempted = false,
+    bool clearServerConfirmed = false,
+    DateTime? now,
+  }) async {
+    return transaction((txn) async {
+      final current = await txn.getQueuedSavings(uid, id);
+      if (current == null ||
+          current.revision != expectedRevision ||
+          current.isPendingDelete ||
+          current.status == QueueStatus.sending ||
+          (current.status == QueueStatus.failed && !resetToPending)) {
+        return false;
+      }
+      if (newId != null) {
+        if (current.failureCode != SavingsFailureCode.idConflict) return false;
+        if (await txn.getQueuedSavings(uid, newId) != null) return false;
+      }
+      final updated = current.copyWith(
+        id: newId,
+        payload: payload,
+        status: resetToPending ? QueueStatus.pending : null,
+        attempted: clearAttempted ? false : null,
+        serverConfirmed: clearServerConfirmed ? false : null,
+        clearFailure: resetToPending || newId != null,
+        clearFailureReason: resetToPending || newId != null,
+        revision: expectedRevision + 1,
+        updatedAt: now ?? DateTime.now(),
+      );
+      _savingsOutbox.remove(id);
+      _savingsOutbox[updated.id] = updated;
+      return true;
+    });
+  }
+
+  @override
+  Future<bool?> requestDeleteSavings(
+    String uid,
+    String id, {
+    int? expectedRevision,
+  }) async {
+    return transaction((txn) async {
+      final current = await txn.getQueuedSavings(uid, id);
+      if (current == null) return null;
+      if (expectedRevision != null && current.revision != expectedRevision) {
+        return null;
+      }
+      if (current.status == QueueStatus.sending) return null;
+      if (current.isPendingDelete) return false;
+      if (!current.attempted) {
+        await txn.removeQueuedSavings(uid, id);
+        return true;
+      }
+      _savingsOutbox[id] = current.copyWith(
+        status: QueueStatus.pendingDelete,
+        clearFailure: true,
+        clearFailureReason: true,
+        revision: current.revision + 1,
+        updatedAt: DateTime.now(),
+      );
+      return false;
+    });
+  }
+
+  @override
+  Future<bool> removeQueuedSavings(
+    String uid,
+    String id, {
+    int? expectedRevision,
+  }) async {
+    final current = await getQueuedSavings(uid, id);
+    if (current == null) return false;
+    if (expectedRevision != null && current.revision != expectedRevision) {
+      return false;
+    }
+    _savingsOutbox.remove(id);
+    return true;
+  }
+
+  @override
+  Future<List<SavingsQueueItem>> readSavingsPendingDelete(String uid) async {
+    final list = _savingsOutbox.values
+        .where((e) => e.accountUid == uid && e.isPendingDelete)
+        .toList()
+      ..sort((a, b) {
+        final cmp = a.seq.compareTo(b.seq);
+        return cmp != 0 ? cmp : a.id.compareTo(b.id);
+      });
+    return list;
+  }
+
+  @override
+  Future<void> resetStaleSavingsSending(String uid) async {
+    for (final entry in _savingsOutbox.entries.toList()) {
+      final item = entry.value;
+      if (item.accountUid == uid && item.status == QueueStatus.sending) {
+        _savingsOutbox[entry.key] = item.copyWith(
+          status: QueueStatus.pending,
+          revision: item.revision + 1,
+          updatedAt: DateTime.now(),
+        );
+      }
+    }
+  }
+
+  @override
   Future<void> clearAccount(String uid) async {
     await transaction((txn) async {
       _cache.removeWhere((key, _) => key.startsWith('$uid|'));
       _outbox.removeWhere((_, item) => item.accountUid == uid);
+      _savingsOutbox.removeWhere((_, item) => item.accountUid == uid);
     });
   }
 }

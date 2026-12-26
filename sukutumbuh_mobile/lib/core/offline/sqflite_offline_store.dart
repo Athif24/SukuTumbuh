@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:sqflite/sqflite.dart';
 
+import '../../features/savings/models/queued_savings.dart';
 import '../../features/transactions/models/offline_snapshot.dart';
 import '../../features/transactions/models/queued_transaction.dart';
 import '../../features/transactions/models/transaction.dart';
@@ -338,19 +339,293 @@ class SqfliteOfflineStore implements OfflineStore {
 
   @override
   Future<int> pendingCount(String uid) async {
-    final rows = await _executor.query(
+    final tx = await _executor.query(
       OfflineDatabase.tableOutbox,
       columns: ['COUNT(*) AS count'],
       where: "account_uid = ? AND status != 'pending_delete'",
       whereArgs: [uid],
     );
-    return (rows.first['count'] as int?) ?? 0;
+    final savings = await _executor.query(
+      OfflineDatabase.tableSavingsOutbox,
+      columns: ['COUNT(*) AS count'],
+      where: "account_uid = ? AND status != 'pending_delete'",
+      whereArgs: [uid],
+    );
+    return ((tx.first['count'] as int?) ?? 0) +
+        ((savings.first['count'] as int?) ?? 0);
   }
 
   @override
   Future<void> resetStaleSending(String uid) async {
     await _executor.rawUpdate(
       "UPDATE outbox SET status = 'pending', revision = revision + 1, "
+      'updated_at_ms = ? '
+      "WHERE account_uid = ? AND status = 'sending'",
+      [DateTime.now().millisecondsSinceEpoch, uid],
+    );
+  }
+
+  @override
+  Future<List<SavingsQueueItem>> readSavingsQueue(
+    String uid, {
+    bool includePendingDelete = false,
+  }) async {
+    final where = includePendingDelete
+        ? 'account_uid = ?'
+        : "account_uid = ? AND status != 'pending_delete'";
+    final rows = await _executor.query(
+      OfflineDatabase.tableSavingsOutbox,
+      where: where,
+      whereArgs: [uid],
+      orderBy: 'seq ASC, id ASC',
+    );
+    return rows.map(_mapSavingsRow).toList();
+  }
+
+  @override
+  Future<SavingsQueueItem?> getQueuedSavings(String uid, String id) async {
+    final rows = await _executor.query(
+      OfflineDatabase.tableSavingsOutbox,
+      where: 'account_uid = ? AND id = ?',
+      whereArgs: [uid, id],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return _mapSavingsRow(rows.first);
+  }
+
+  @override
+  Future<SavingsQueueItem> enqueueSavings({
+    required String uid,
+    required String id,
+    required SavingsOperation operation,
+    required String targetId,
+    required Map<String, dynamic> payload,
+    required DateTime now,
+    String? entryId,
+    bool attempted = false,
+  }) {
+    return transaction((txn) async {
+      final executor = (txn as SqfliteOfflineStore)._executor;
+      final seqRows = await executor.rawQuery(
+        'SELECT COALESCE(MAX(seq), 0) + 1 AS next_seq '
+        'FROM ${OfflineDatabase.tableSavingsOutbox}',
+      );
+      final seq = (seqRows.first['next_seq'] as num).toInt();
+      final item = SavingsQueueItem(
+        id: id,
+        accountUid: uid,
+        operation: operation,
+        targetId: targetId,
+        entryId: entryId,
+        payload: payload,
+        status: QueueStatus.pending,
+        attempted: attempted,
+        revision: 1,
+        seq: seq,
+        createdAt: now,
+        updatedAt: now,
+      );
+      await executor.insert(
+        OfflineDatabase.tableSavingsOutbox,
+        item.toDbRow(),
+      );
+      return item;
+    });
+  }
+
+  @override
+  Future<int?> markSavingsSending(
+    String uid,
+    String id, {
+    required int expectedRevision,
+  }) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final changed = await _executor.rawUpdate(
+      "UPDATE savings_outbox SET status = 'sending', attempted = 1, "
+      'revision = revision + 1, failure_code = NULL, failure_reason = NULL, '
+      'updated_at_ms = ? '
+      'WHERE id = ? AND account_uid = ? AND revision = ? '
+      "AND status IN ('pending', 'failed')",
+      [now, id, uid, expectedRevision],
+    );
+    return changed == 0 ? null : expectedRevision + 1;
+  }
+
+  @override
+  Future<bool> markSavingsPending(
+    String uid,
+    String id, {
+    required int expectedRevision,
+  }) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final changed = await _executor.rawUpdate(
+      "UPDATE savings_outbox SET status = 'pending', "
+      'failure_code = NULL, failure_reason = NULL, updated_at_ms = ? '
+      'WHERE id = ? AND account_uid = ? AND revision = ? '
+      "AND status IN ('pending', 'sending')",
+      [now, id, uid, expectedRevision],
+    );
+    return changed > 0;
+  }
+
+  @override
+  Future<bool> markSavingsServerConfirmed(
+    String uid,
+    String id, {
+    required int expectedRevision,
+  }) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final changed = await _executor.rawUpdate(
+      "UPDATE savings_outbox SET status = 'pending', attempted = 1, "
+      'server_confirmed = 1, failure_code = NULL, failure_reason = NULL, '
+      'updated_at_ms = ? '
+      'WHERE id = ? AND account_uid = ? AND revision = ? '
+      "AND status = 'sending'",
+      [now, id, uid, expectedRevision],
+    );
+    return changed > 0;
+  }
+
+  @override
+  Future<bool> markSavingsFailed(
+    String uid,
+    String id, {
+    required int expectedRevision,
+    required SavingsFailureCode kind,
+    String? reason,
+  }) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final changed = await _executor.rawUpdate(
+      "UPDATE savings_outbox SET status = 'failed', failure_code = ?, "
+      'failure_reason = ?, updated_at_ms = ? '
+      'WHERE id = ? AND account_uid = ? AND revision = ? '
+      "AND status = 'sending'",
+      [kind.dbValue, reason, now, id, uid, expectedRevision],
+    );
+    return changed > 0;
+  }
+
+  @override
+  Future<bool> updateQueuedSavings(
+    String uid,
+    String id, {
+    required int expectedRevision,
+    Map<String, dynamic>? payload,
+    String? newId,
+    bool resetToPending = false,
+    bool clearAttempted = false,
+    bool clearServerConfirmed = false,
+    DateTime? now,
+  }) {
+    return transaction((txn) async {
+      final current = await txn.getQueuedSavings(uid, id);
+      if (current == null || current.revision != expectedRevision) return false;
+      if (current.isPendingDelete) return false;
+      if (current.status == QueueStatus.sending) return false;
+      if (current.status == QueueStatus.failed && !resetToPending) return false;
+      if (newId != null) {
+        if (current.failureCode != SavingsFailureCode.idConflict) return false;
+        if (await txn.getQueuedSavings(uid, newId) != null) return false;
+      }
+
+      await (txn as SqfliteOfflineStore)._executor.update(
+        OfflineDatabase.tableSavingsOutbox,
+        <String, Object?>{
+          'id': ?newId,
+          'payload': payload == null ? null : jsonEncode(payload),
+          if (resetToPending) 'status': QueueStatus.pending.dbValue,
+          if (clearAttempted) 'attempted': 0,
+          if (clearServerConfirmed) 'server_confirmed': 0,
+          if (resetToPending || newId != null) ...{
+            'failure_code': null,
+            'failure_reason': null,
+          },
+          'revision': expectedRevision + 1,
+          'updated_at_ms': (now ?? DateTime.now()).millisecondsSinceEpoch,
+        },
+        where: 'id = ? AND account_uid = ? AND revision = ?',
+        whereArgs: [id, uid, expectedRevision],
+      );
+      return true;
+    });
+  }
+
+  @override
+  Future<bool?> requestDeleteSavings(
+    String uid,
+    String id, {
+    int? expectedRevision,
+  }) {
+    return transaction((txn) async {
+      final current = await txn.getQueuedSavings(uid, id);
+      if (current == null) return null;
+      if (expectedRevision != null && current.revision != expectedRevision) {
+        return null;
+      }
+      if (current.status == QueueStatus.sending) return null;
+      if (current.isPendingDelete) return false;
+
+      if (!current.attempted) {
+        await txn.removeQueuedSavings(
+          uid,
+          id,
+          expectedRevision: current.revision,
+        );
+        return true;
+      }
+
+      await (txn as SqfliteOfflineStore)._executor.update(
+        OfflineDatabase.tableSavingsOutbox,
+        <String, Object?>{
+          'status': QueueStatus.pendingDelete.dbValue,
+          'failure_code': null,
+          'failure_reason': null,
+          'revision': current.revision + 1,
+          'updated_at_ms': DateTime.now().millisecondsSinceEpoch,
+        },
+        where: 'id = ? AND account_uid = ? AND revision = ?',
+        whereArgs: [id, uid, current.revision],
+      );
+      return false;
+    });
+  }
+
+  @override
+  Future<bool> removeQueuedSavings(
+    String uid,
+    String id, {
+    int? expectedRevision,
+  }) async {
+    final args = <Object?>[id, uid];
+    var where = 'id = ? AND account_uid = ?';
+    if (expectedRevision != null) {
+      where += ' AND revision = ?';
+      args.add(expectedRevision);
+    }
+    final changed = await _executor.delete(
+      OfflineDatabase.tableSavingsOutbox,
+      where: where,
+      whereArgs: args,
+    );
+    return changed > 0;
+  }
+
+  @override
+  Future<List<SavingsQueueItem>> readSavingsPendingDelete(String uid) async {
+    final rows = await _executor.query(
+      OfflineDatabase.tableSavingsOutbox,
+      where: "account_uid = ? AND status = 'pending_delete'",
+      whereArgs: [uid],
+      orderBy: 'seq ASC, id ASC',
+    );
+    return rows.map(_mapSavingsRow).toList();
+  }
+
+  @override
+  Future<void> resetStaleSavingsSending(String uid) async {
+    await _executor.rawUpdate(
+      "UPDATE savings_outbox SET status = 'pending', revision = revision + 1, "
       'updated_at_ms = ? '
       "WHERE account_uid = ? AND status = 'sending'",
       [DateTime.now().millisecondsSinceEpoch, uid],
@@ -370,8 +645,16 @@ class SqfliteOfflineStore implements OfflineStore {
         where: 'account_uid = ?',
         whereArgs: [uid],
       );
+      await txn._executor.delete(
+        OfflineDatabase.tableSavingsOutbox,
+        where: 'account_uid = ?',
+        whereArgs: [uid],
+      );
     });
   }
+
+  static SavingsQueueItem _mapSavingsRow(Map<String, Object?> row) =>
+      SavingsQueueItem.fromDbRow(row);
 
   static QueuedTransaction _mapRow(Map<String, Object?> row) {
     return QueuedTransaction(
