@@ -3,6 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/offline/offline_providers.dart';
 import '../../auth/data/auth_gateway.dart';
 import '../../auth/providers/auth_providers.dart';
+import '../../savings/models/queued_savings.dart';
+import '../../savings/models/savings_entry_page.dart';
+import '../../savings/models/savings_target.dart';
 import '../data/transactions_api.dart';
 import '../models/offline_snapshot.dart';
 import '../models/queued_transaction.dart';
@@ -54,10 +57,15 @@ class OfflineLoadMoreFailure implements Exception {
 
 /// Data gabungan cache + antrean untuk satu akun.
 class OfflineViewData {
-  const OfflineViewData({this.snapshot, this.queue = const []});
+  const OfflineViewData({
+    this.snapshot,
+    this.queue = const [],
+    this.savingsQueue = const [],
+  });
 
   final OfflineSnapshot? snapshot;
   final List<QueuedTransaction> queue;
+  final List<SavingsQueueItem> savingsQueue;
 }
 
 bool isNetworkFailure(Object? error) =>
@@ -73,8 +81,9 @@ int failedQueueCount(List<QueuedTransaction> queue) =>
 
 TransactionSummary effectiveSummary(
   TransactionSummary? base,
-  List<QueuedTransaction> queue,
-) {
+  List<QueuedTransaction> queue, {
+  List<SavingsQueueItem> savingsQueue = const [],
+}) {
   var income = base?.totalIncome ?? 0;
   var expense = base?.totalExpense ?? 0;
   for (final item in queue) {
@@ -85,10 +94,27 @@ TransactionSummary effectiveSummary(
       expense += item.amount;
     }
   }
+  var totalSavings = base?.totalSavings ?? 0;
+  for (final item in savingsQueue) {
+    if (!countsTowardBalance(item.status) || item.serverConfirmed) continue;
+    // Setor menahan uang dari saldo tersedia, tarik mengembalikannya.
+    // Hapus setoran mengembalikan uang, hapus tarik menahannya kembali.
+    final isDeposit = item.type == 'deposit';
+    switch (item.operation) {
+      case SavingsOperation.createEntry:
+        totalSavings += isDeposit ? item.amount : -item.amount;
+      case SavingsOperation.deleteEntry:
+        totalSavings += isDeposit ? -item.amount : item.amount;
+      case SavingsOperation.createTarget:
+      case SavingsOperation.deleteTarget:
+        break;
+    }
+  }
   return TransactionSummary(
     totalIncome: income,
     totalExpense: expense,
-    balance: income - expense,
+    totalSavings: totalSavings,
+    balance: income - expense - totalSavings,
   );
 }
 
@@ -128,10 +154,12 @@ Future<OfflineViewData> readOfflineView(Ref ref, String uid) async {
   final results = await Future.wait([
     store.readSnapshot(uid),
     store.readQueue(uid),
+    store.readSavingsQueue(uid),
   ]);
   return OfflineViewData(
     snapshot: results[0] as OfflineSnapshot?,
     queue: results[1] as List<QueuedTransaction>,
+    savingsQueue: results[2] as List<SavingsQueueItem>,
   );
 }
 
@@ -143,6 +171,8 @@ Future<void> saveSnapshotPart(
   TransactionSummary? summary,
   List<TransactionItem>? recent,
   TransactionPage? historyFirstPage,
+  List<SavingsTarget>? savingsTargets,
+  Map<String, SavingsEntryPage>? savingsEntryFirstPages,
 }) async {
   final now = DateTime.now();
   await ref.read(offlineStoreProvider).transaction((txn) async {
@@ -153,6 +183,9 @@ Future<void> saveSnapshotPart(
         summary: summary ?? current?.summary,
         recent: recent ?? current?.recent,
         historyFirstPage: historyFirstPage ?? current?.historyFirstPage,
+        savingsTargets: savingsTargets ?? current?.savingsTargets,
+        savingsEntryFirstPages:
+            savingsEntryFirstPages ?? current?.savingsEntryFirstPages,
         cachedAt: now,
       ),
     );
@@ -247,7 +280,11 @@ class TransactionSummaryController extends Notifier<AsyncValue<TransactionSummar
     if (uid == null || _loadedUid != uid) return;
     final data = await readOfflineView(ref, uid);
     if (uid != _uid || _loadedUid != uid) return;
-    recompute(data.queue, snapshot: data.snapshot);
+    recompute(
+      data.queue,
+      snapshot: data.snapshot,
+      savingsQueue: data.savingsQueue,
+    );
   }
 
   Future<void> load({bool force = false}) async {
@@ -275,7 +312,11 @@ class TransactionSummaryController extends Notifier<AsyncValue<TransactionSummar
       _lastServerSummary = summary;
       _loadedUid = uid;
       state = AsyncData<TransactionSummary>(
-        effectiveSummary(summary, data.queue),
+        effectiveSummary(
+          summary,
+          data.queue,
+          savingsQueue: data.savingsQueue,
+        ),
       );
       await saveSnapshotPart(ref, uid, summary: summary);
     } catch (error, stackTrace) {
@@ -289,7 +330,11 @@ class TransactionSummaryController extends Notifier<AsyncValue<TransactionSummar
             );
         _loadedUid = uid;
         state = AsyncData<TransactionSummary>(
-          effectiveSummary(cached, data.queue),
+          effectiveSummary(
+            cached,
+            data.queue,
+            savingsQueue: data.savingsQueue,
+          ),
         );
       } else {
         state = AsyncError<TransactionSummary>(error, stackTrace);
@@ -306,24 +351,30 @@ class TransactionSummaryController extends Notifier<AsyncValue<TransactionSummar
 
   void applyServerData(
     TransactionSummary base,
-    List<QueuedTransaction> queue,
-  ) {
+    List<QueuedTransaction> queue, {
+    List<SavingsQueueItem> savingsQueue = const [],
+  }) {
     // Respons snapshot dari sinkronisasi lebih baru dari request in-flight;
     // batalkan generasi lama agar error/responsnya tidak menimpa data baru.
     _generation++;
     _loading = false;
     _loadedUid = _uid;
     _lastServerSummary = base;
-    state = AsyncData<TransactionSummary>(effectiveSummary(base, queue));
+    state = AsyncData<TransactionSummary>(
+      effectiveSummary(base, queue, savingsQueue: savingsQueue),
+    );
   }
 
   void recompute(
     List<QueuedTransaction> queue, {
     OfflineSnapshot? snapshot,
+    List<SavingsQueueItem> savingsQueue = const [],
   }) {
     final base = _lastServerSummary ?? snapshot?.summary;
     if (base == null) return;
-    state = AsyncData<TransactionSummary>(effectiveSummary(base, queue));
+    state = AsyncData<TransactionSummary>(
+      effectiveSummary(base, queue, savingsQueue: savingsQueue),
+    );
   }
 
   void clear() {

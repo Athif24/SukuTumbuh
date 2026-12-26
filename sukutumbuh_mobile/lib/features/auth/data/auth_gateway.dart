@@ -43,9 +43,17 @@ class AuthFailure implements Exception {
 }
 
 class BackendFailure implements Exception {
-  const BackendFailure([this.statusCode]);
+  const BackendFailure([
+    this.statusCode,
+    this.errorCode,
+    this.errorMessage,
+  ]);
 
   final int? statusCode;
+  /// Kode error dari body JSON backend (mis. `ID_CONFLICT`,
+  /// `INSUFFICIENT_SAVINGS`). Dipakai untuk membedakan 409 pada antrean.
+  final String? errorCode;
+  final String? errorMessage;
 }
 
 class AccountDeleteFailure implements Exception {

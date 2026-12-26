@@ -1,7 +1,7 @@
 import 'package:dio/dio.dart';
 
+import '../../../core/network/backend_failure_from_dio.dart';
 import '../models/profile.dart';
-import '../../auth/data/auth_gateway.dart';
 
 class ProfileApi {
   ProfileApi(this._dio);
@@ -13,7 +13,7 @@ class ProfileApi {
       final response = await _dio.get<Map<String, dynamic>>('/me');
       return Profile.fromJson(response.data!);
     } on DioException catch (e) {
-      throw BackendFailure(e.response?.statusCode);
+      throw backendFailureFromDio(e);
     }
   }
 
@@ -25,7 +25,7 @@ class ProfileApi {
       );
       return Profile.fromJson(response.data!);
     } on DioException catch (e) {
-      throw BackendFailure(e.response?.statusCode);
+      throw backendFailureFromDio(e);
     }
   }
 
@@ -33,7 +33,7 @@ class ProfileApi {
     try {
       await _dio.delete<void>('/me');
     } on DioException catch (e) {
-      throw BackendFailure(e.response?.statusCode);
+      throw backendFailureFromDio(e);
     }
   }
 }

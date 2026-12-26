@@ -9,7 +9,11 @@ import 'package:sukutumbuh_mobile/features/home/data/profile_api.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/offline_snapshot.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/queued_transaction.dart';
 import 'package:sukutumbuh_mobile/features/home/models/profile.dart';
+import 'package:sukutumbuh_mobile/features/savings/data/savings_api.dart';
 import 'package:sukutumbuh_mobile/features/savings/models/queued_savings.dart';
+import 'package:sukutumbuh_mobile/features/savings/models/savings_entry.dart';
+import 'package:sukutumbuh_mobile/features/savings/models/savings_entry_page.dart';
+import 'package:sukutumbuh_mobile/features/savings/models/savings_target.dart';
 import 'package:sukutumbuh_mobile/features/transactions/data/transactions_api.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/transaction.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/transaction_page.dart';
@@ -857,6 +861,7 @@ class FakeTransactionsApi implements TransactionsApi {
   int _sequence = 0;
 
   String? getSummaryErrorCode;
+  int totalSavings = 0;
   String? listErrorCode;
   String? createErrorCode;
   String? Function(String? id)? createErrorCodeFor;
@@ -923,7 +928,8 @@ class FakeTransactionsApi implements TransactionsApi {
     return TransactionSummary(
       totalIncome: income,
       totalExpense: expense,
-      balance: income - expense,
+      totalSavings: totalSavings,
+      balance: income - expense - totalSavings,
     );
   }
 
@@ -1044,6 +1050,293 @@ class FakeTransactionsApi implements TransactionsApi {
     final list = _items(_uid);
     final index = list.indexWhere((e) => e.id == id);
     if (index < 0) throw const BackendFailure(404);
+    list.removeAt(index);
+    _idOwner.remove(id);
+  }
+}
+
+/// Fake [SavingsApi] yang mengikuti kontrak `/savings` di README backend,
+/// termasuk idempotensi UUID, `409 ID_CONFLICT`, `409 INSUFFICIENT_SAVINGS`,
+/// `404`, cascade hapus target, dan urutan sort halaman.
+class FakeSavingsApi implements SavingsApi {
+  FakeSavingsApi(this._auth);
+
+  final FakeAuthGateway _auth;
+  final List<String> calls = [];
+  final Map<String, List<SavingsTarget>> _targetsByUid = {};
+  final Map<String, List<SavingsEntry>> _entriesByUid = {};
+  final Map<String, String> _idOwner = {};
+  int _sequence = 0;
+
+  String? getTargetsErrorCode;
+  String? createTargetErrorCode;
+  String? updateTargetErrorCode;
+  String? deleteTargetErrorCode;
+  String? listEntriesErrorCode;
+  String? createEntryErrorCode;
+  String? deleteEntryErrorCode;
+  BackendFailure? Function(String call, String id)? failureFor;
+  Completer<void>? createEntryGate;
+
+  String get _uid {
+    final user = _auth.currentFakeUser;
+    if (user == null) throw const BackendFailure(401);
+    return user.uid;
+  }
+
+  List<SavingsTarget> _targets(String uid) =>
+      _targetsByUid.putIfAbsent(uid, () => []);
+
+  List<SavingsEntry> _entries(String uid) =>
+      _entriesByUid.putIfAbsent(uid, () => []);
+
+  BackendFailure? _check(String call, String id) {
+    final override = failureFor?.call(call, id);
+    if (override != null) return override;
+    final code = switch (call) {
+      'GET /savings/targets' => getTargetsErrorCode,
+      'POST /savings/targets' => createTargetErrorCode,
+      'PATCH /savings/targets' => updateTargetErrorCode,
+      'DELETE /savings/targets' => deleteTargetErrorCode,
+      'GET /savings/targets/:id/entries' => listEntriesErrorCode,
+      'POST /savings/targets/:id/entries' => createEntryErrorCode,
+      'DELETE /savings/entries' => deleteEntryErrorCode,
+      _ => null,
+    };
+    return code == null ? null : BackendFailure(int.tryParse(code));
+  }
+
+  void seedTarget(String uid, SavingsTarget target) {
+    _targets(uid).removeWhere((e) => e.id == target.id);
+    _targets(uid).add(target);
+    _idOwner[target.id] = uid;
+  }
+
+  void seedEntry(String uid, SavingsEntry entry) {
+    _entries(uid).removeWhere((e) => e.id == entry.id);
+    _entries(uid).add(entry);
+    _idOwner[entry.id] = uid;
+  }
+
+  List<SavingsTarget> targetsOf(String uid) {
+    final list = _targets(uid).map((t) => t.copyWith(
+          savedAmount: savedAmountOf(uid, t.id),
+        )).toList();
+    list.sort((a, b) {
+      final cmp = b.createdAt.compareTo(a.createdAt);
+      return cmp != 0 ? cmp : b.id.compareTo(a.id);
+    });
+    return List.unmodifiable(list);
+  }
+
+  List<SavingsEntry> entriesOf(String uid, String targetId) {
+    final list = _entries(uid).where((e) => e.targetId == targetId).toList();
+    list.sort((a, b) {
+      final dateCmp = b.date.compareTo(a.date);
+      if (dateCmp != 0) return dateCmp;
+      final createdCmp = b.createdAt.compareTo(a.createdAt);
+      if (createdCmp != 0) return createdCmp;
+      return b.id.compareTo(a.id);
+    });
+    return List.unmodifiable(list);
+  }
+
+  int savedAmountOf(String uid, String targetId) {
+    var sum = 0;
+    for (final entry in _entries(uid)) {
+      if (entry.targetId == targetId) sum += entry.signedAmount;
+    }
+    return sum;
+  }
+
+  @override
+  Future<List<SavingsTarget>> getTargets() async {
+    calls.add('GET /savings/targets');
+    final uid = _uid;
+    final error = _check('GET /savings/targets', '');
+    if (error != null) throw error;
+    return targetsOf(uid);
+  }
+
+  @override
+  Future<SavingsTarget> createTarget({
+    required String name,
+    required int targetAmount,
+    String? id,
+  }) async {
+    calls.add('POST /savings/targets');
+    final uid = _uid;
+    final error = _check('POST /savings/targets', id ?? '');
+    if (error != null) throw error;
+    if (id != null) {
+      final owner = _idOwner[id];
+      if (owner != null) {
+        if (owner != uid) {
+          throw const BackendFailure(409, 'ID_CONFLICT', 'Conflict');
+        }
+        final existing = _targets(uid).where((e) => e.id == id).firstOrNull;
+        if (existing != null) {
+          return existing.copyWith(savedAmount: savedAmountOf(uid, existing.id));
+        }
+      }
+    }
+    if (name.trim().isEmpty || name.trim().length > 50 || targetAmount <= 0) {
+      throw const BackendFailure(400, null, 'Invalid target');
+    }
+    final target = SavingsTarget(
+      id: id ?? 'target-${++_sequence}',
+      name: name.trim(),
+      targetAmount: targetAmount,
+      savedAmount: 0,
+      createdAt: DateTime.now().add(Duration(microseconds: ++_sequence)),
+    );
+    _targets(uid).add(target);
+    _idOwner[target.id] = uid;
+    return target;
+  }
+
+  @override
+  Future<SavingsTarget> updateTarget(
+    String id, {
+    String? name,
+    int? targetAmount,
+  }) async {
+    calls.add('PATCH /savings/targets/$id');
+    final uid = _uid;
+    final error = _check('PATCH /savings/targets', id);
+    if (error != null) throw error;
+    final list = _targets(uid);
+    final index = list.indexWhere((e) => e.id == id);
+    if (index < 0) throw const BackendFailure(404);
+    final old = list[index];
+    final updated = old.copyWith(
+      name: name?.trim() ?? old.name,
+      targetAmount: targetAmount ?? old.targetAmount,
+    );
+    list[index] = updated;
+    return updated.copyWith(savedAmount: savedAmountOf(uid, id));
+  }
+
+  @override
+  Future<void> deleteTarget(String id) async {
+    calls.add('DELETE /savings/targets/$id');
+    final uid = _uid;
+    final error = _check('DELETE /savings/targets', id);
+    if (error != null) throw error;
+    final list = _targets(uid);
+    final index = list.indexWhere((e) => e.id == id);
+    if (index < 0) throw const BackendFailure(404);
+    list.removeAt(index);
+    final removedEntries = _entries(uid).where((e) => e.targetId == id).toList();
+    for (final entry in removedEntries) {
+      _entries(uid).remove(entry);
+      _idOwner.remove(entry.id);
+    }
+    _idOwner.remove(id);
+  }
+
+  @override
+  Future<SavingsEntryPage> listEntries(
+    String targetId, {
+    int limit = 20,
+    String? cursor,
+  }) async {
+    calls.add(
+      'GET /savings/targets/$targetId/entries?limit=$limit'
+      '${cursor == null ? '' : '&cursor=$cursor'}',
+    );
+    final uid = _uid;
+    final error = _check('GET /savings/targets/:id/entries', targetId);
+    if (error != null) throw error;
+    if (!_targets(uid).any((e) => e.id == targetId)) {
+      throw const BackendFailure(404);
+    }
+    final all = entriesOf(uid, targetId);
+    var start = 0;
+    if (cursor != null) {
+      start = int.tryParse(utf8.decode(base64Url.decode(cursor))) ?? 0;
+    }
+    final end = (start + limit).clamp(0, all.length);
+    final page = start >= all.length ? <SavingsEntry>[] : all.sublist(start, end);
+    final next = end < all.length
+        ? base64Url.encode(utf8.encode('$end'))
+        : null;
+    return SavingsEntryPage(items: page, nextCursor: next);
+  }
+
+  @override
+  Future<SavingsEntry> createEntry(
+    String targetId, {
+    required SavingsEntryType type,
+    required int amount,
+    required String note,
+    required String date,
+    String? id,
+  }) async {
+    calls.add('POST /savings/targets/$targetId/entries');
+    final uid = _uid;
+    final error = _check('POST /savings/targets/:id/entries', id ?? '');
+    if (error != null) throw error;
+    if (createEntryGate != null) await createEntryGate!.future;
+    if (!_targets(uid).any((e) => e.id == targetId)) {
+      throw const BackendFailure(404);
+    }
+    if (id != null) {
+      final owner = _idOwner[id];
+      if (owner != null) {
+        if (owner != uid) {
+          throw const BackendFailure(409, 'ID_CONFLICT', 'Conflict');
+        }
+        final existing = _entries(uid).where((e) => e.id == id).firstOrNull;
+        if (existing != null) return existing; // 200 replay milik sendiri
+      }
+    }
+    if (amount <= 0 || note.trim().length > 100) {
+      throw const BackendFailure(400, null, 'Invalid entry');
+    }
+    if (type == SavingsEntryType.withdraw &&
+        amount > savedAmountOf(uid, targetId)) {
+      throw const BackendFailure(
+        409,
+        'INSUFFICIENT_SAVINGS',
+        'Insufficient savings balance',
+      );
+    }
+    final entry = SavingsEntry(
+      id: id ?? 'entry-${++_sequence}',
+      targetId: targetId,
+      type: type,
+      amount: amount,
+      note: note.trim(),
+      date: date,
+      createdAt: DateTime.now().add(Duration(microseconds: ++_sequence)),
+    );
+    _entries(uid).add(entry);
+    _idOwner[entry.id] = uid;
+    return entry;
+  }
+
+  @override
+  Future<void> deleteEntry(String id) async {
+    calls.add('DELETE /savings/entries/$id');
+    final uid = _uid;
+    final error = _check('DELETE /savings/entries', id);
+    if (error != null) throw error;
+    final list = _entries(uid);
+    final index = list.indexWhere((e) => e.id == id);
+    if (index < 0) throw const BackendFailure(404);
+    final entry = list[index];
+    if (!_targets(uid).any((e) => e.id == entry.targetId)) {
+      throw const BackendFailure(404);
+    }
+    if (entry.type == SavingsEntryType.deposit &&
+        entry.amount > savedAmountOf(uid, entry.targetId)) {
+      throw const BackendFailure(
+        409,
+        'INSUFFICIENT_SAVINGS',
+        'Insufficient savings balance',
+      );
+    }
     list.removeAt(index);
     _idOwner.remove(id);
   }

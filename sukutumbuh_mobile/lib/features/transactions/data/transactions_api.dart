@@ -1,6 +1,6 @@
 import 'package:dio/dio.dart';
 
-import '../../auth/data/auth_gateway.dart';
+import '../../../core/network/backend_failure_from_dio.dart';
 import '../models/transaction.dart';
 import '../models/transaction_page.dart';
 import '../models/transaction_summary.dart';
@@ -15,7 +15,7 @@ class TransactionsApi {
       final response = await _dio.get<Map<String, dynamic>>('/transactions/summary');
       return TransactionSummary.fromJson(response.data!);
     } on DioException catch (e) {
-      throw BackendFailure(e.response?.statusCode);
+      throw backendFailureFromDio(e);
     }
   }
 
@@ -35,7 +35,7 @@ class TransactionsApi {
       );
       return TransactionPage.fromJson(response.data!);
     } on DioException catch (e) {
-      throw BackendFailure(e.response?.statusCode);
+      throw backendFailureFromDio(e);
     }
   }
 
@@ -59,7 +59,7 @@ class TransactionsApi {
       );
       return TransactionItem.fromJson(response.data!);
     } on DioException catch (e) {
-      throw BackendFailure(e.response?.statusCode);
+      throw backendFailureFromDio(e);
     }
   }
 
@@ -82,7 +82,7 @@ class TransactionsApi {
       );
       return TransactionItem.fromJson(response.data!);
     } on DioException catch (e) {
-      throw BackendFailure(e.response?.statusCode);
+      throw backendFailureFromDio(e);
     }
   }
 
@@ -90,7 +90,7 @@ class TransactionsApi {
     try {
       await _dio.delete<void>('/transactions/$id');
     } on DioException catch (e) {
-      throw BackendFailure(e.response?.statusCode);
+      throw backendFailureFromDio(e);
     }
   }
 }

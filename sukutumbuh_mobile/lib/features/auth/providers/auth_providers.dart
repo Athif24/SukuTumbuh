@@ -8,6 +8,7 @@ import '../data/auth_gateway.dart';
 import '../data/auth_repository.dart';
 import '../../home/data/profile_api.dart';
 import '../../transactions/data/transactions_api.dart';
+import '../../savings/data/savings_api.dart';
 
 final authGatewayProvider = Provider<AuthGateway>(
   (ref) => FirebaseAuthGateway(FirebaseAuth.instance),
@@ -23,6 +24,10 @@ final profileApiProvider = Provider<ProfileApi>(
 
 final transactionsApiProvider = Provider<TransactionsApi>(
   (ref) => TransactionsApi(ref.read(dioProvider)),
+);
+
+final savingsApiProvider = Provider<SavingsApi>(
+  (ref) => SavingsApi(ref.read(dioProvider)),
 );
 
 final authRepositoryProvider = Provider<AuthRepository>(
