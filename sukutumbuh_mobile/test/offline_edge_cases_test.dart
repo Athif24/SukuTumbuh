@@ -1,10 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/queued_transaction.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/transaction.dart';
+import 'package:sukutumbuh_mobile/features/transactions/providers/transactions_providers.dart';
+import 'package:sukutumbuh_mobile/main.dart';
 import 'package:sukutumbuh_mobile/shared/widgets/app_button.dart';
 import 'package:sukutumbuh_mobile/shared/widgets/app_text_field.dart';
 
@@ -222,5 +225,95 @@ void main() {
 
     expect(await store.readQueue('uid-1'), isEmpty);
     expect(txApi.itemsOf('uid-1').single.description, 'Terkunci');
+  });
+
+  testWidgets('Simpan saat POST ditahan: form langsung selesai, sinkronisasi jalan di belakang',
+      (tester) async {
+    await auth.signInAs('uid-1', name: 'Andi');
+    final gate = Completer<void>();
+    txApi.createGate = gate;
+
+    await tester.pumpWidget(
+      buildTestApp(auth, api, txApi, store, connectivity),
+    );
+    await settle(tester);
+
+    await startCreate(
+      tester,
+      amount: '12000',
+      description: 'Ditahan di POST',
+    );
+    await settle(tester);
+
+    // Form selesai begitu catatan tersimpan lokal, tanpa menunggu POST.
+    expect(location(tester), '/');
+    expect(txApi.calls.where((c) => c == 'POST /transactions'), hasLength(1));
+    final queued = (await store.readQueue('uid-1')).single;
+    expect(queued.description, 'Ditahan di POST');
+    expect(queued.status, QueueStatus.sending);
+    expect(queued.attempted, isTrue);
+
+    gate.complete();
+    await settle(tester);
+    expect(await store.readQueue('uid-1'), isEmpty);
+    expect(txApi.itemsOf('uid-1').single.description, 'Ditahan di POST');
+  });
+
+  testWidgets('Snapshot gagal setelah POST sukses → pending dengan attempted, '
+      'ringkasan dimuat ulang tidak menghitung saldo dua kali', (tester) async {
+    await auth.signInAs('uid-1', name: 'Andi');
+    txApi.seed('uid-1', [
+      TransactionItem(
+        id: 'tx-gaji',
+        type: TransactionType.income,
+        amount: 100000,
+        description: 'Gaji',
+        date: '2026-12-26',
+        createdAt: DateTime(2026, 12, 26, 9),
+      ),
+    ]);
+
+    await tester.pumpWidget(
+      buildTestApp(auth, api, txApi, store, connectivity),
+    );
+    await settle(tester);
+    await openTab(tester, 'Riwayat');
+    await openTab(tester, 'Beranda');
+    expect(find.text('Rp100.000'), findsWidgets);
+
+    // POST boleh sukses, tetapi pengambilan snapshot gagal.
+    txApi.getSummaryErrorCode = 'network';
+    txApi.listErrorCode = 'network';
+    await startCreate(
+      tester,
+      amount: '12000',
+      description: 'Kopi tersimpan',
+    );
+    await settle(tester);
+
+    expect(
+      txApi.calls.where((c) => c == 'POST /transactions'),
+      hasLength(1),
+    );
+    expect(txApi.itemsOf('uid-1'), hasLength(2));
+    final queued = (await store.readQueue('uid-1')).single;
+    expect(queued.status, QueueStatus.pending);
+    expect(queued.attempted, isTrue);
+    expect(queued.serverConfirmed, isTrue);
+
+    // Ringkasan dimuat ulang dari server (sudah memuat catatan 12000).
+    txApi.getSummaryErrorCode = null;
+    txApi.listErrorCode = null;
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(SukuTumbuhApp)),
+    );
+    await container
+        .read(transactionSummaryControllerProvider.notifier)
+        .refresh();
+    await settle(tester);
+
+    // Saldo server = 88000; antrean tidak boleh menambah 12000 lagi.
+    expect(find.text('Rp88.000'), findsOneWidget);
+    expect(find.text('Rp76.000'), findsNothing);
   });
 }

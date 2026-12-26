@@ -51,6 +51,7 @@ class QueuedTransaction {
     required this.updatedAt,
     this.failureKind,
     this.failureReason,
+    this.serverConfirmed = false,
   });
 
   final String id;
@@ -63,6 +64,10 @@ class QueuedTransaction {
   /// Penanda "pernah dicoba kirim" (POST sudah pernah dilepas, termasuk bila
   /// respons hilang). Menentukan apakah hapus lokal harus jadi DELETE tertunda.
   final bool attempted;
+  /// POST dengan UUID ini sudah dikonfirmasi berhasil di server (201/200),
+  /// meski snapshot belum sempat tersimpan. Saldo server sudah memuatnya,
+  /// sehingga tidak boleh ditambahkan lagi ke saldo sementara.
+  final bool serverConfirmed;
   final QueueFailureKind? failureKind;
   final String? failureReason;
   final int revision;
@@ -88,6 +93,7 @@ class QueuedTransaction {
     String? date,
     QueueStatus? status,
     bool? attempted,
+    bool? serverConfirmed,
     QueueFailureKind? failureKind,
     bool clearFailure = false,
     String? failureReason,
@@ -104,6 +110,7 @@ class QueuedTransaction {
       date: date ?? this.date,
       status: status ?? this.status,
       attempted: attempted ?? this.attempted,
+      serverConfirmed: serverConfirmed ?? this.serverConfirmed,
       failureKind:
           clearFailure ? null : (failureKind ?? this.failureKind),
       failureReason: clearFailureReason

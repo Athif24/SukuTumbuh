@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
@@ -128,6 +130,12 @@ class OfflineSyncController extends Notifier<void> {
           item.status == QueueStatus.pendingDelete) {
         continue;
       }
+      if (item.serverConfirmed) {
+        // POST sudah sukses sebelumnya, hanya snapshot yang gagal; cukup
+        // tampung untuk dihapus bersama snapshot baru (tanpa POST ulang).
+        confirmed.add((id: item.id, revision: item.revision));
+        continue;
+      }
 
       final revision = await store.markSending(
         uid,
@@ -242,30 +250,40 @@ class OfflineSyncController extends Notifier<void> {
       }
     }
 
-    // Konfirmasi antrean dan snapshot baru ditulis dalam satu transaksi DB.
-    // Bila snapshot gagal diambil, baris antrean sengaja dipertahankan agar
-    // percobaan berikutnya tetap idempoten (POST dengan id yang sama) dan
-    // saldo/daftar tidak kehilangan catatan yang baru tersimpan di server.
     if (!_isCurrent(uid, generation)) return;
     final freshSnapshot = snapshot;
-    if (freshSnapshot != null) {
-      await store.transaction((txn) async {
-        for (final entry in confirmed) {
-          await txn.removeQueued(uid, entry.id, expectedRevision: entry.revision);
-        }
-        await txn.saveSnapshot(uid, freshSnapshot);
-      });
-      if (!_isCurrent(uid, generation)) return;
-      _bumpQueue();
-      final remainingQueue = await store.readQueue(uid);
-      ref.read(offlineStatusProvider.notifier).reportOnline(
-            syncedAt: freshSnapshot.cachedAt,
-            cachedAt: freshSnapshot.cachedAt,
-          );
-      _applySnapshotToControllers(freshSnapshot, remainingQueue);
-      if (!hadError && !offline) {
-        _resyncRequested = true;
+    if (freshSnapshot == null) {
+      // POST sudah sukses, tetapi snapshot gagal diambil. Kembalikan baris ke
+      // `pending` (attempted tetap true) dan tandai serverConfirmed agar tidak
+      // tertinggal `sending` maupun dihitung dua kali saat ringkasan dimuat ulang.
+      for (final entry in confirmed) {
+        await store.markServerConfirmed(
+          uid,
+          entry.id,
+          expectedRevision: entry.revision,
+        );
       }
+      _bumpQueue();
+      return;
+    }
+
+    // Konfirmasi antrean dan snapshot baru ditulis dalam satu transaksi DB.
+    await store.transaction((txn) async {
+      for (final entry in confirmed) {
+        await txn.removeQueued(uid, entry.id, expectedRevision: entry.revision);
+      }
+      await txn.saveSnapshot(uid, freshSnapshot);
+    });
+    if (!_isCurrent(uid, generation)) return;
+    _bumpQueue();
+    final remainingQueue = await store.readQueue(uid);
+    ref.read(offlineStatusProvider.notifier).reportOnline(
+          syncedAt: freshSnapshot.cachedAt,
+          cachedAt: freshSnapshot.cachedAt,
+        );
+    _applySnapshotToControllers(freshSnapshot, remainingQueue);
+    if (!hadError && !offline) {
+      _resyncRequested = true;
     }
   }
 
@@ -301,6 +319,17 @@ class OfflineQueueController extends Notifier<void> {
 
   String? get _uid => ref.read(authGatewayProvider).currentUser?.uid;
 
+  /// Sinkronisasi berjalan di belakang: operasi lokal selesai begitu tersimpan
+  /// di SQLite, tanpa menunggu jaringan. Error sinkronisasi ditangani di dalam
+  /// [OfflineSyncController] dan tidak boleh menggagalkan mutasi lokal.
+  void _triggerSync() {
+    unawaited(
+      ref.read(offlineSyncControllerProvider.notifier).sync().catchError((
+        Object _,
+      ) {}),
+    );
+  }
+
   Future<void> create({
     required TransactionType type,
     required int amount,
@@ -321,7 +350,7 @@ class OfflineQueueController extends Notifier<void> {
           now: now,
         );
     ref.read(queueRevisionProvider.notifier).bump();
-    await ref.read(offlineSyncControllerProvider.notifier).sync();
+    _triggerSync();
   }
 
   /// Mengembalikan `true` bila `id` ada di antrean akun aktif dan ditangani
@@ -355,10 +384,11 @@ class OfflineQueueController extends Notifier<void> {
       newId: newId,
       resetToPending: item.status == QueueStatus.failed,
       clearAttempted: isConflict,
+      clearServerConfirmed: item.serverConfirmed,
     );
     if (!changed) throw const QueueBusyFailure();
     ref.read(queueRevisionProvider.notifier).bump();
-    await ref.read(offlineSyncControllerProvider.notifier).sync();
+    _triggerSync();
     return true;
   }
 
@@ -380,7 +410,7 @@ class OfflineQueueController extends Notifier<void> {
     );
     if (result == null) throw const QueueBusyFailure();
     ref.read(queueRevisionProvider.notifier).bump();
-    await ref.read(offlineSyncControllerProvider.notifier).sync();
+    _triggerSync();
     return true;
   }
 }

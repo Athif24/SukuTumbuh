@@ -56,6 +56,15 @@ abstract class OfflineStore {
     required int expectedRevision,
   });
 
+  /// Menandai POST sudah dikonfirmasi di server (201/200) namun snapshot gagal
+  /// diambil: kembali ke `pending` dengan `attempted = true` dan
+  /// `serverConfirmed = true` agar tidak dihitung dua kali ke saldo.
+  Future<bool> markServerConfirmed(
+    String uid,
+    String id, {
+    required int expectedRevision,
+  });
+
   /// Menandai `failed` untuk 400/409; item lain tetap diproses.
   Future<bool> markFailed(
     String uid,
@@ -80,6 +89,7 @@ abstract class OfflineStore {
     String? newId,
     bool resetToPending = false,
     bool clearAttempted = false,
+    bool clearServerConfirmed = false,
     DateTime? now,
   });
 

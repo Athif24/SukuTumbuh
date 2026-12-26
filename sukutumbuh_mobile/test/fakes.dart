@@ -384,6 +384,29 @@ class FakeOfflineStore implements OfflineStore {
   }
 
   @override
+  Future<bool> markServerConfirmed(
+    String uid,
+    String id, {
+    required int expectedRevision,
+  }) async {
+    final current = await getQueued(uid, id);
+    if (current == null ||
+        current.revision != expectedRevision ||
+        current.status != QueueStatus.sending) {
+      return false;
+    }
+    _outbox[id] = current.copyWith(
+      status: QueueStatus.pending,
+      attempted: true,
+      serverConfirmed: true,
+      clearFailure: true,
+      clearFailureReason: true,
+      updatedAt: DateTime.now(),
+    );
+    return true;
+  }
+
+  @override
   Future<bool> markFailed(
     String uid,
     String id, {
@@ -418,6 +441,7 @@ class FakeOfflineStore implements OfflineStore {
     String? newId,
     bool resetToPending = false,
     bool clearAttempted = false,
+    bool clearServerConfirmed = false,
     DateTime? now,
   }) async {
     return transaction((txn) async {
@@ -441,6 +465,7 @@ class FakeOfflineStore implements OfflineStore {
         date: date,
         status: resetToPending ? QueueStatus.pending : null,
         attempted: clearAttempted ? false : null,
+        serverConfirmed: clearServerConfirmed ? false : null,
         clearFailure: resetToPending || newId != null,
         clearFailureReason: resetToPending || newId != null,
         revision: expectedRevision + 1,

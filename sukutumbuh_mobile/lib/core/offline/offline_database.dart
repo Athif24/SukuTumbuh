@@ -1,11 +1,10 @@
 import 'package:sqflite/sqflite.dart';
 
 /// Skema database offline lokal. Versi dinaikkan bila ada perubahan skema;
-/// `onUpgrade` memakai `CREATE TABLE IF NOT EXISTS` agar peningkatan dari
-/// versi sebelumnya tidak kehilangan kolom/indeks baru.
+/// `onUpgrade` menambahkan kolom baru tanpa menghapus data yang sudah ada.
 class OfflineDatabase {
   static const String fileName = 'sukutumbuh_offline.db';
-  static const int version = 1;
+  static const int version = 2;
 
   static const String tableCache = 'cache';
   static const String tableOutbox = 'outbox';
@@ -64,6 +63,7 @@ class OfflineDatabase {
           status IN ('pending', 'sending', 'failed', 'pending_delete')
         ),
         attempted      INTEGER NOT NULL DEFAULT 0,
+        server_confirmed INTEGER NOT NULL DEFAULT 0,
         failure_kind   TEXT,
         failure_reason TEXT,
         revision       INTEGER NOT NULL DEFAULT 1,
@@ -83,7 +83,13 @@ class OfflineDatabase {
     int oldVersion,
     int newVersion,
   ) async {
-    // Placeholder untuk migrasi berikutnya; skema v1 dibuat penuh oleh onCreate.
-    await onCreate(db, newVersion);
+    if (oldVersion < 2) {
+      final columns = await db.rawQuery('PRAGMA table_info(outbox)');
+      if (!columns.any((c) => c['name'] == 'server_confirmed')) {
+        await db.execute(
+          'ALTER TABLE outbox ADD COLUMN server_confirmed INTEGER NOT NULL DEFAULT 0',
+        );
+      }
+    }
   }
 }

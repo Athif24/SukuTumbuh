@@ -387,4 +387,81 @@ void main() {
     expect(await store.readQueue(uidA), isEmpty);
     expect(await store.readSnapshot(uidA), isNotNull);
   });
+
+  test('markServerConfirmed kembali ke pending tanpa mengubah attempted',
+      () async {
+    await seed(status: QueueStatus.sending, attempted: true, revision: 2);
+    expect(
+      await store.markServerConfirmed(uidA, 'id-1', expectedRevision: 1),
+      isFalse,
+    );
+    expect(
+      await store.markServerConfirmed(uidB, 'id-1', expectedRevision: 2),
+      isFalse,
+    );
+    expect(
+      await store.markServerConfirmed(uidA, 'id-1', expectedRevision: 2),
+      isTrue,
+    );
+    final confirmed = await store.getQueued(uidA, 'id-1');
+    expect(confirmed!.status, QueueStatus.pending);
+    expect(confirmed.attempted, isTrue);
+    expect(confirmed.serverConfirmed, isTrue);
+    expect(confirmed.revision, 2);
+    expect(
+      await store.markServerConfirmed(uidA, 'id-1', expectedRevision: 2),
+      isFalse,
+    );
+  });
+
+  test('migrasi v1 → v2 menambah server_confirmed tanpa kehilangan baris',
+      () async {
+    final path = '${tempDir.path}/migration.db';
+    await db.close();
+    final v1 = await openDatabase(
+      path,
+      version: 1,
+      onCreate: (db, version) async {
+        await db.execute('''
+          CREATE TABLE outbox (
+            id             TEXT PRIMARY KEY,
+            account_uid    TEXT NOT NULL,
+            type           TEXT NOT NULL,
+            amount         INTEGER NOT NULL,
+            description    TEXT NOT NULL,
+            date           TEXT NOT NULL,
+            status         TEXT NOT NULL,
+            attempted      INTEGER NOT NULL DEFAULT 0,
+            failure_kind   TEXT,
+            failure_reason TEXT,
+            revision       INTEGER NOT NULL DEFAULT 1,
+            created_at_ms  INTEGER NOT NULL,
+            updated_at_ms  INTEGER NOT NULL
+          )
+        ''');
+      },
+    );
+    await v1.insert('outbox', {
+      'id': 'warisan',
+      'account_uid': uidA,
+      'type': 'expense',
+      'amount': 10000,
+      'description': 'Kopi lama',
+      'date': '2026-12-26',
+      'status': 'pending',
+      'attempted': 0,
+      'revision': 1,
+      'created_at_ms': now.millisecondsSinceEpoch,
+      'updated_at_ms': now.millisecondsSinceEpoch,
+    });
+    await v1.close();
+
+    final upgraded = await OfflineDatabase.open(path: path);
+    addTearDown(upgraded.close);
+    final columns = await upgraded.rawQuery('PRAGMA table_info(outbox)');
+    expect(columns.map((c) => c['name']), contains('server_confirmed'));
+    final migrated = await SqfliteOfflineStore(upgraded).getQueued(uidA, 'warisan');
+    expect(migrated!.description, 'Kopi lama');
+    expect(migrated.serverConfirmed, isFalse);
+  });
 }

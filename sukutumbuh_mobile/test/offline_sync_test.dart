@@ -488,6 +488,7 @@ void main() {
             date: '2026-12-26',
           );
       expect(handled, isTrue);
+      await h.flush();
       expect(await h.store.readQueue(uidA), isEmpty);
       expect(await h.store.getQueued(uidA, 'old-conflict'), isNull);
       final saved = (await h.api.listTransactions()).items.single;

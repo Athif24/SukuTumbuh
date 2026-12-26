@@ -135,6 +135,7 @@ class SqfliteOfflineStore implements OfflineStore {
         'date': date,
         'status': QueueStatus.pending.dbValue,
         'attempted': 0,
+        'server_confirmed': 0,
         'failure_kind': null,
         'failure_reason': null,
         'revision': 1,
@@ -180,6 +181,24 @@ class SqfliteOfflineStore implements OfflineStore {
   }
 
   @override
+  Future<bool> markServerConfirmed(
+    String uid,
+    String id, {
+    required int expectedRevision,
+  }) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final changed = await _executor.rawUpdate(
+      "UPDATE outbox SET status = 'pending', attempted = 1, "
+      'server_confirmed = 1, failure_kind = NULL, failure_reason = NULL, '
+      'updated_at_ms = ? '
+      'WHERE id = ? AND account_uid = ? AND revision = ? '
+      "AND status = 'sending'",
+      [now, id, uid, expectedRevision],
+    );
+    return changed > 0;
+  }
+
+  @override
   Future<bool> markFailed(
     String uid,
     String id, {
@@ -210,6 +229,7 @@ class SqfliteOfflineStore implements OfflineStore {
     String? newId,
     bool resetToPending = false,
     bool clearAttempted = false,
+    bool clearServerConfirmed = false,
     DateTime? now,
   }) async {
     return transaction((txn) async {
@@ -234,6 +254,7 @@ class SqfliteOfflineStore implements OfflineStore {
           'date': ?date,
           if (resetToPending) 'status': QueueStatus.pending.dbValue,
           if (clearAttempted) 'attempted': 0,
+          if (clearServerConfirmed) 'server_confirmed': 0,
           if (resetToPending || newId != null) ...{
             'failure_kind': null,
             'failure_reason': null,
@@ -362,6 +383,7 @@ class SqfliteOfflineStore implements OfflineStore {
       date: row['date'] as String,
       status: QueueStatus.fromDb(row['status'] as String),
       attempted: (row['attempted'] as int) == 1,
+      serverConfirmed: (row['server_confirmed'] as int?) == 1,
       failureKind: QueueFailureKind.fromDb(row['failure_kind'] as String?),
       failureReason: row['failure_reason'] as String?,
       revision: (row['revision'] as num).toInt(),

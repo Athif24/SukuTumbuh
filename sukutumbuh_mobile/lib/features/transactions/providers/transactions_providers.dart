@@ -78,7 +78,7 @@ TransactionSummary effectiveSummary(
   var income = base?.totalIncome ?? 0;
   var expense = base?.totalExpense ?? 0;
   for (final item in queue) {
-    if (!countsTowardBalance(item.status)) continue;
+    if (!countsTowardBalance(item.status) || item.serverConfirmed) continue;
     if (item.type == TransactionType.income) {
       income += item.amount;
     } else {
@@ -98,10 +98,12 @@ List<TransactionItem> mergeTransactionItems(
   TransactionFilter filter = TransactionFilter.all,
   int? limit,
 }) {
+  final serverIds = serverItems.map((e) => e.id).toSet();
   final merged = <TransactionItem>[
     ...serverItems,
     for (final item in queue)
       if (item.status != QueueStatus.pendingDelete &&
+          !serverIds.contains(item.id) &&
           (filter.type == null || item.type == filter.type))
         item.toTransactionItem(),
   ];

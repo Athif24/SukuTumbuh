@@ -77,12 +77,12 @@ void main() {
       await tester.enterText(field('Keterangan'), 'Belanja besar');
 
       txApi.createGate = Completer<void>();
+      // Tap ganda: guard _submitting mencegah enqueue kedua walau POST ditahan.
+      await tester.tap(find.widgetWithText(AppButton, 'Simpan pengeluaran'));
       await tester.tap(find.widgetWithText(AppButton, 'Simpan pengeluaran'));
       await settle(tester);
-      expect(txApi.calls.where((c) => c == 'POST /transactions'), hasLength(1));
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
-      await tester.tap(find.byType(FilledButton));
-      await settle(tester);
+      // Form selesai begitu tersimpan lokal; sync jalan di belakang.
+      expect(location(tester), '/');
       expect(txApi.calls.where((c) => c == 'POST /transactions'), hasLength(1));
 
       txApi.createGate!.complete();
