@@ -1,4 +1,4 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 
 import '../../../core/offline/offline_store.dart';
 import '../models/reminder_settings.dart';
@@ -72,10 +72,10 @@ class ReminderRepository {
     final resolvedPermission =
         permissionStatus ?? await _gateway.getPermissionStatus();
 
-    await _gateway.cancelAll();
-    if (!resolvedPermission.isGranted) return;
-
-    if (resolvedSettings.incomeEnabled) {
+    // Jangan cancelAll di sini: hanya batalkan ID yang tidak aktif, dan
+    // jadwalkan ID aktif (ID sama otomatis menimpa jadwal lama).
+    // cancelAll dipakai hanya untuk logout/hapus/ganti akun.
+    if (resolvedPermission.isGranted && resolvedSettings.incomeEnabled) {
       await _gateway.scheduleDaily(
         DailyReminderRequest(
           id: kIncomeReminderId,
@@ -86,9 +86,11 @@ class ReminderRepository {
           payload: kReminderPayloadHome,
         ),
       );
+    } else {
+      await _gateway.cancel(kIncomeReminderId);
     }
 
-    if (resolvedSettings.expenseEnabled) {
+    if (resolvedPermission.isGranted && resolvedSettings.expenseEnabled) {
       await _gateway.scheduleDaily(
         DailyReminderRequest(
           id: kExpenseReminderId,
@@ -99,6 +101,8 @@ class ReminderRepository {
           payload: kReminderPayloadHome,
         ),
       );
+    } else {
+      await _gateway.cancel(kExpenseReminderId);
     }
   }
 }

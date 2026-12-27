@@ -249,4 +249,86 @@ void main() {
     expect(await reminder().getLaunchPayload(), kReminderPayloadHome);
     expect(gateway.onTap, isNotNull);
   });
+
+  test('resume tanpa perubahan tidak memanggil cancel/schedule', () async {
+    await auth.signInAs('uid-1', name: 'Andi');
+    await flush();
+    await reminder().maybePromptPermissionOnFirstHomeEntry();
+    final before = List<String>.from(gateway.calls);
+
+    await reminder().refreshPermissionStatus();
+
+    final added = gateway.calls.skip(before.length);
+    expect(
+      added.where(
+        (c) => c.startsWith('cancel') || c.startsWith('scheduleDaily'),
+      ),
+      isEmpty,
+    );
+
+    // Saat izin dicabut, hanya ID terkait yang dibatalkan (tanpa cancelAll).
+    gateway.permissionStatus = ReminderPermissionStatus.denied;
+    final beforeRevoke = List<String>.from(gateway.calls);
+    await reminder().refreshPermissionStatus();
+
+    final revoked = gateway.calls.skip(beforeRevoke.length).toList();
+    expect(revoked, containsAll(['cancel:$kIncomeReminderId', 'cancel:$kExpenseReminderId']));
+    expect(revoked, isNot(contains('cancelAll')));
+    expect(gateway.scheduled, isEmpty);
+  });
+
+  test('matikan satu toggle hanya membatalkan ID terkait tanpa cancelAll',
+      () async {
+    await auth.signInAs('uid-1', name: 'Andi');
+    await flush();
+    await reminder().maybePromptPermissionOnFirstHomeEntry();
+    final before = List<String>.from(gateway.calls);
+
+    await reminder().setIncomeEnabled(false);
+
+    final added = gateway.calls.skip(before.length).toList();
+    expect(added, contains('cancel:$kIncomeReminderId'));
+    expect(added, isNot(contains('cancelAll')));
+    expect(gateway.scheduled.map((e) => e.id), [kExpenseReminderId]);
+  });
+
+  test('buka aplikasi tanpa login membatalkan jadwal lama', () async {
+    gateway.scheduled.add(
+      const DailyReminderRequest(
+        id: kIncomeReminderId,
+        title: 'SukuTumbuh',
+        body: 'Jangan lupa catat pemasukan hari ini.',
+        hour: 19,
+        minute: 0,
+        payload: kReminderPayloadHome,
+      ),
+    );
+
+    reminder(); // picu langganan authStateChanges (event pertama null)
+    await flush();
+
+    expect(gateway.calls, contains('cancelAll'));
+    expect(gateway.calls.where((c) => c.startsWith('scheduleDaily')), isEmpty);
+    expect(gateway.scheduled, isEmpty);
+  });
+
+  test('auth, Home, resume, dan Profil berurutan dalam satu antrean', () async {
+    await auth.signInAs('uid-1', name: 'Andi');
+    await flush();
+    await reminder().maybePromptPermissionOnFirstHomeEntry();
+    await reminder().setIncomeTime(const TimeOfDay(hour: 6, minute: 30));
+
+    final resume = reminder().refreshPermissionStatus();
+    final profile = reminder().loadForCurrentUser();
+    await auth.signInAs('uid-2', name: 'Budi');
+    final home = reminder().maybePromptPermissionOnFirstHomeEntry();
+    await Future.wait([resume, profile, home]);
+    await flush();
+
+    expect(gateway.calls.where((c) => c == 'cancelAll'), hasLength(1));
+    expect(gateway.scheduled, hasLength(2));
+    final income = gateway.scheduled
+        .firstWhere((e) => e.id == kIncomeReminderId);
+    expect('${income.hour}:${income.minute}', '19:0');
+  });
 }

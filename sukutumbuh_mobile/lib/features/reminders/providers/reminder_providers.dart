@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -72,12 +72,24 @@ class ReminderUiState {
 
 const Object _sentinel = Object();
 
+class _AppliedReminder {
+  const _AppliedReminder({
+    required this.uid,
+    required this.settings,
+    required this.permission,
+  });
+
+  final String uid;
+  final ReminderSettings settings;
+  final ReminderPermissionStatus permission;
+}
+
 class ReminderController extends Notifier<ReminderUiState> {
   bool _initialized = false;
-  bool _seenAuthEvent = false;
-  String? _lastAppliedUid;
+  _AppliedReminder? _lastApplied;
   Future<void>? _promptInFlight;
-  Future<void> _authSync = Future<void>.value();
+  /// Satu antrean untuk semua penerapan jadwal (auth, Home, resume, Profil).
+  Future<void> _scheduleQueue = Future<void>.value();
   void Function(String? payload)? _onTap;
 
   @override
@@ -87,7 +99,7 @@ class ReminderController extends Notifier<ReminderUiState> {
     // misalnya saat logout/ganti akun dari Beranda.
     final authSub = ref.read(authGatewayProvider).authStateChanges().listen(
       (user) {
-        _authSync = _authSync.then((_) => _handleAuthChange(user?.uid));
+        unawaited(_enqueue(() => _handleAuthChange(user?.uid)));
       },
       onError: (error) {
         debugPrint('Reminder auth stream error: $error');
@@ -109,43 +121,88 @@ class ReminderController extends Notifier<ReminderUiState> {
     _initialized = true;
   }
 
+  Future<void> _enqueue(Future<void> Function() action) {
+    final run = _scheduleQueue.then((_) async {
+      if (!ref.mounted) return;
+      await action();
+    });
+    _scheduleQueue = run.catchError((Object _) {});
+    return run;
+  }
+
+  /// Baca uid saat task dimasukkan ke antrean, bukan saat dieksekusi, agar
+  /// task lama tidak memakai uid baru sebelum event auth-nya diproses.
+  Future<void> _enqueueForCurrentUser(
+    Future<void> Function(String uid) action,
+  ) {
+    final uid = ref.read(authGatewayProvider).currentUser?.uid;
+    return _enqueue(() async {
+      if (uidIsMissing(uid)) return;
+      await action(uid!);
+    });
+  }
+
+  Future<void> _apply({
+    required String uid,
+    required ReminderSettings settings,
+    required ReminderPermissionStatus permission,
+  }) async {
+    // Jangan menulis ulang pengaturan akun; hanya terapkan jadwal.
+    await _repo.applyForUser(
+      uid: uid,
+      settings: settings,
+      permissionStatus: permission,
+    );
+    if (!ref.mounted) return;
+    _lastApplied = _AppliedReminder(
+      uid: uid,
+      settings: settings,
+      permission: permission,
+    );
+  }
+
   Future<void> _handleAuthChange(String? nextUid) async {
     if (!ref.mounted) return;
-    // FirebaseAuth sempat memancarkan null saat memulihkan sesi; jangan
-    // membatalkan jadwal yang sudah ada sebelum uid asli terbaca.
-    if (!_seenAuthEvent && uidIsMissing(nextUid)) {
-      _seenAuthEvent = true;
+
+    // null dari authStateChanges berarti belum login (termasuk event pertama
+    // saat proses baru dibuka), logout, hapus akun, atau sesi berakhir.
+    if (uidIsMissing(nextUid)) {
+      try {
+        await ensureInitialized();
+        if (!ref.mounted) return;
+        await _repo.cancelAllSchedules();
+      } catch (e) {
+        if (!ref.mounted) return;
+        debugPrint('Reminder auth sync error: $e');
+      }
+      if (!ref.mounted) return;
+      _lastApplied = null;
+      state = state.copyWith(
+        loadedUid: null,
+        promptChecked: false,
+        loading: false,
+      );
       return;
     }
-    _seenAuthEvent = true;
-    if (_lastAppliedUid == nextUid) return;
+
+    final previous = _lastApplied;
+    final uid = nextUid!;
+    if (previous?.uid == uid) return;
 
     try {
       await ensureInitialized();
       if (!ref.mounted) return;
-      final repo = _repo;
-      // Selalu batalkan jadwal dulu (keluar/hapus/ganti akun/sesi berakhir).
-      await repo.cancelAllSchedules();
-      if (!ref.mounted) return;
-
-      if (uidIsMissing(nextUid)) {
-        _lastAppliedUid = null;
-        state = state.copyWith(loadedUid: null, promptChecked: false);
-        return;
+      // cancelAll hanya saat berpindah dari akun sebelumnya (ganti akun).
+      if (previous != null && previous.uid != uid) {
+        await _repo.cancelAllSchedules();
+        if (!ref.mounted) return;
       }
 
-      final uid = nextUid!;
-      final settings = await repo.loadSettings(uid);
-      final permission = await repo.getPermissionStatus();
-      final prompted = await repo.hasPromptedPermission();
-      // Jangan menulis ulang pengaturan akun; hanya terapkan jadwal.
-      await repo.applyForUser(
-        uid: uid,
-        settings: settings,
-        permissionStatus: permission,
-      );
+      final settings = await _repo.loadSettings(uid);
+      final permission = await _repo.getPermissionStatus();
+      final prompted = await _repo.hasPromptedPermission();
+      await _apply(uid: uid, settings: settings, permission: permission);
       if (!ref.mounted) return;
-      _lastAppliedUid = uid;
       state = state.copyWith(
         settings: settings,
         permissionStatus: permission,
@@ -156,79 +213,66 @@ class ReminderController extends Notifier<ReminderUiState> {
     } catch (e) {
       if (!ref.mounted) return;
       debugPrint('Reminder auth sync error: $e');
-      if (uidIsMissing(nextUid)) {
-        _lastAppliedUid = null;
-        state = state.copyWith(loadedUid: null);
-      }
     }
   }
 
   static bool uidIsMissing(String? uid) => uid == null || uid.isEmpty;
 
-  Future<void> loadForCurrentUser() async {
-    final uid = ref.read(authGatewayProvider).currentUser?.uid;
-    if (uid == null) return;
-    state = state.copyWith(loading: true);
-    final settings = await _repo.loadSettings(uid);
-    final permission = await _repo.getPermissionStatus();
-    final prompted = await _repo.hasPromptedPermission();
-    state = state.copyWith(
-      settings: settings,
-      permissionStatus: permission,
-      loadedUid: uid,
-      loading: false,
-      devicePrompted: prompted,
-    );
-  }
+  Future<void> loadForCurrentUser() => _enqueueForCurrentUser((uid) async {
+        state = state.copyWith(loading: true);
+        try {
+          await ensureInitialized();
+          final settings = await _repo.loadSettings(uid);
+          final permission = await _repo.getPermissionStatus();
+          final prompted = await _repo.hasPromptedPermission();
+          final last = _lastApplied;
+          if (last == null ||
+              last.uid != uid ||
+              last.settings != settings ||
+              last.permission != permission) {
+            // Cold start / perubahan state: pastikan jadwal diterapkan.
+            await _apply(uid: uid, settings: settings, permission: permission);
+          }
+          if (!ref.mounted) return;
+          state = state.copyWith(
+            settings: settings,
+            permissionStatus: permission,
+            loadedUid: uid,
+            loading: false,
+            devicePrompted: prompted,
+          );
+        } catch (e) {
+          if (!ref.mounted) return;
+          debugPrint('Reminder load error: $e');
+          state = state.copyWith(loading: false);
+        }
+      });
 
   /// Dipanggil saat pertama masuk layar utama setelah login/daftar.
   /// Meminta izin sistem hanya jika belum pernah diminta di HP ini.
   Future<void> maybePromptPermissionOnFirstHomeEntry() {
     final existing = _promptInFlight;
     if (existing != null) return existing;
-    final run = _authSync.then((_) => _maybePromptPermissionOnFirstHomeEntry());
+    final run = _enqueueForCurrentUser(_maybePromptPermissionOnFirstHomeEntry);
     _promptInFlight = run;
-    // Perubahan auth berikutnya menunggu prompt selesai agar tidak saling menimpa.
-    _authSync = run;
     return run.whenComplete(() {
       if (identical(_promptInFlight, run)) _promptInFlight = null;
     });
   }
 
-  Future<void> _maybePromptPermissionOnFirstHomeEntry() async {
+  Future<void> _maybePromptPermissionOnFirstHomeEntry(String uid) async {
     if (!ref.mounted) return;
-    final uid = ref.read(authGatewayProvider).currentUser?.uid;
-    if (uid == null) return;
     try {
       await ensureInitialized();
 
       final prompted = await _repo.hasPromptedPermission();
-      final permission = await _repo.getPermissionStatus();
+      var permission = await _repo.getPermissionStatus();
       if (!prompted) {
-        final result = await _repo.requestPermission();
-        final settings = await _repo.loadSettings(uid);
-        await _repo.applyForUser(
-          uid: uid,
-          settings: settings,
-          permissionStatus: result,
-        );
-        state = state.copyWith(
-          settings: settings,
-          permissionStatus: result,
-          loadedUid: uid,
-          promptChecked: true,
-          devicePrompted: true,
-        );
-        return;
+        permission = await _repo.requestPermission();
       }
-
-      // Sudah pernah diminta: jangan minta lagi, cukup sinkronkan status/jadwal.
       final settings = await _repo.loadSettings(uid);
-      await _repo.applyForUser(
-        uid: uid,
-        settings: settings,
-        permissionStatus: permission,
-      );
+      await _apply(uid: uid, settings: settings, permission: permission);
+      if (!ref.mounted) return;
       state = state.copyWith(
         settings: settings,
         permissionStatus: permission,
@@ -242,46 +286,53 @@ class ReminderController extends Notifier<ReminderUiState> {
     }
   }
 
-  Future<void> refreshPermissionStatus() async {
-    final uid = ref.read(authGatewayProvider).currentUser?.uid;
-    if (uid == null) return;
-    await ensureInitialized();
-    final permission = await _repo.getPermissionStatus();
-    final settings =
-        state.loadedUid == uid ? state.settings : await _repo.loadSettings(uid);
-    final prompted = await _repo.hasPromptedPermission();
-    await _repo.applyForUser(
-      uid: uid,
-      settings: settings,
-      permissionStatus: permission,
-    );
-    state = state.copyWith(
-      permissionStatus: permission,
-      settings: settings,
-      loadedUid: uid,
-      devicePrompted: prompted,
-    );
-  }
+  Future<void> refreshPermissionStatus() => _enqueueForCurrentUser((uid) async {
+        try {
+          await ensureInitialized();
+          final permission = await _repo.getPermissionStatus();
+          final settings = await _repo.loadSettings(uid);
+          final prompted = await _repo.hasPromptedPermission();
+          final last = _lastApplied;
+          final unchanged = last != null &&
+              last.uid == uid &&
+              last.settings == settings &&
+              last.permission == permission;
+          // Resume tanpa perubahan uid/settings/izin tidak membatalkan atau
+          // menjadwalkan ulang. Cold start (_lastApplied == null) tetap apply.
+          if (!unchanged) {
+            await _apply(uid: uid, settings: settings, permission: permission);
+          }
+          if (!ref.mounted) return;
+          state = state.copyWith(
+            permissionStatus: permission,
+            settings: settings,
+            loadedUid: uid,
+            devicePrompted: prompted,
+          );
+        } catch (e) {
+          if (!ref.mounted) return;
+          debugPrint('Reminder resume check error: $e');
+        }
+      });
 
-  Future<void> requestPermissionFromUser() async {
-    final uid = ref.read(authGatewayProvider).currentUser?.uid;
-    if (uid == null) return;
-    await ensureInitialized();
-    final result = await _repo.requestPermission();
-    final settings =
-        state.loadedUid == uid ? state.settings : await _repo.loadSettings(uid);
-    await _repo.applyForUser(
-      uid: uid,
-      settings: settings,
-      permissionStatus: result,
-    );
-    state = state.copyWith(
-      permissionStatus: result,
-      settings: settings,
-      loadedUid: uid,
-      devicePrompted: true,
-    );
-  }
+  Future<void> requestPermissionFromUser() => _enqueueForCurrentUser((uid) async {
+        try {
+          await ensureInitialized();
+          final result = await _repo.requestPermission();
+          final settings = await _repo.loadSettings(uid);
+          await _apply(uid: uid, settings: settings, permission: result);
+          if (!ref.mounted) return;
+          state = state.copyWith(
+            permissionStatus: result,
+            settings: settings,
+            loadedUid: uid,
+            devicePrompted: true,
+          );
+        } catch (e) {
+          if (!ref.mounted) return;
+          debugPrint('Reminder permission request error: $e');
+        }
+      });
 
   Future<void> setIncomeEnabled(bool enabled) async {
     await _updateSettings(
@@ -314,33 +365,32 @@ class ReminderController extends Notifier<ReminderUiState> {
   Future<void> _updateSettings(
     ReminderSettings Function(ReminderSettings) update, {
     required bool requestPermissionIfNeeded,
-  }) async {
-    final uid = ref.read(authGatewayProvider).currentUser?.uid;
-    if (uid == null) return;
-    await ensureInitialized();
+  }) => _enqueueForCurrentUser((uid) async {
+        try {
+          await ensureInitialized();
 
-    var permission = await _repo.getPermissionStatus();
-    if (requestPermissionIfNeeded && !permission.isGranted) {
-      permission = await _repo.requestPermission();
-    }
+          var permission = await _repo.getPermissionStatus();
+          if (requestPermissionIfNeeded && !permission.isGranted) {
+            permission = await _repo.requestPermission();
+          }
 
-    final current =
-        state.loadedUid == uid ? state.settings : await _repo.loadSettings(uid);
-    final next = update(current);
-    await _repo.saveSettings(uid, next);
-    final prompted = await _repo.hasPromptedPermission();
-    await _repo.applyForUser(
-      uid: uid,
-      settings: next,
-      permissionStatus: permission,
-    );
-    state = state.copyWith(
-      settings: next,
-      permissionStatus: permission,
-      loadedUid: uid,
-      devicePrompted: prompted,
-    );
-  }
+          final current = await _repo.loadSettings(uid);
+          final next = update(current);
+          await _repo.saveSettings(uid, next);
+          final prompted = await _repo.hasPromptedPermission();
+          await _apply(uid: uid, settings: next, permission: permission);
+          if (!ref.mounted) return;
+          state = state.copyWith(
+            settings: next,
+            permissionStatus: permission,
+            loadedUid: uid,
+            devicePrompted: prompted,
+          );
+        } catch (e) {
+          if (!ref.mounted) return;
+          debugPrint('Reminder update error: $e');
+        }
+      });
 
   Future<String?> getLaunchPayload() {
     return ref.read(reminderNotificationGatewayProvider).getLaunchPayload();
