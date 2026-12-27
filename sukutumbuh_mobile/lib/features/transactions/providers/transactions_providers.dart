@@ -8,6 +8,7 @@ import '../../auth/providers/auth_providers.dart';
 import '../../savings/models/queued_savings.dart';
 import '../../savings/models/savings_entry_page.dart';
 import '../../savings/models/savings_target.dart';
+import '../../statistics/providers/statistics_providers.dart';
 import '../data/transactions_api.dart';
 import '../models/offline_snapshot.dart';
 import '../models/queued_transaction.dart';
@@ -844,6 +845,7 @@ class TransactionMutationController extends Notifier<AsyncValue<void>> {
           data.queue,
           snapshot: data.snapshot,
         );
+    await ref.read(statisticsControllerProvider.notifier).recomputeFromQueue();
   }
 
   Future<void> create({
@@ -937,6 +939,9 @@ class TransactionMutationController extends Notifier<AsyncValue<void>> {
       ref.read(recentTransactionsControllerProvider.notifier).refresh(),
       ref.read(transactionsListControllerProvider.notifier).refresh(),
     ]);
+    // Mutasi server saat online: segarkan cache statistik bulan berjalan &
+    // terpilih (best-effort).
+    await ref.read(statisticsControllerProvider.notifier).refreshAfterSync();
   }
 }
 

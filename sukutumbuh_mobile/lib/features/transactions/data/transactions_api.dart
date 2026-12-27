@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 
 import '../../../core/network/backend_failure_from_dio.dart';
+import '../../statistics/models/transaction_statistics.dart';
 import '../models/transaction.dart';
 import '../models/transaction_page.dart';
 import '../models/transaction_summary.dart';
@@ -89,6 +90,24 @@ class TransactionsApi {
   Future<void> deleteTransaction(String id) async {
     try {
       await _dio.delete<void>('/transactions/$id');
+    } on DioException catch (e) {
+      throw backendFailureFromDio(e);
+    }
+  }
+
+  Future<TransactionStatistics> getStatistics({
+    required String month,
+    required String today,
+  }) async {
+    try {
+      final response = await _dio.get<Map<String, dynamic>>(
+        '/transactions/statistics',
+        queryParameters: <String, dynamic>{
+          'month': month,
+          'today': today,
+        },
+      );
+      return TransactionStatistics.fromJson(response.data!);
     } on DioException catch (e) {
       throw backendFailureFromDio(e);
     }

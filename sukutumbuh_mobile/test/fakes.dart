@@ -14,6 +14,8 @@ import 'package:sukutumbuh_mobile/features/savings/models/queued_savings.dart';
 import 'package:sukutumbuh_mobile/features/savings/models/savings_entry.dart';
 import 'package:sukutumbuh_mobile/features/savings/models/savings_entry_page.dart';
 import 'package:sukutumbuh_mobile/features/savings/models/savings_target.dart';
+import 'package:sukutumbuh_mobile/features/statistics/models/transaction_statistics.dart';
+import 'package:sukutumbuh_mobile/features/statistics/utils/statistics_calculator.dart';
 import 'package:sukutumbuh_mobile/features/transactions/data/transactions_api.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/transaction.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/transaction_page.dart';
@@ -867,7 +869,9 @@ class FakeTransactionsApi implements TransactionsApi {
   String? Function(String? id)? createErrorCodeFor;
   String? updateErrorCode;
   String? deleteErrorCode;
+  String? statisticsErrorCode;
   Completer<void>? createGate;
+  Completer<void>? statisticsGate;
 
   String get _uid {
     final user = _auth.currentFakeUser;
@@ -1052,6 +1056,101 @@ class FakeTransactionsApi implements TransactionsApi {
     if (index < 0) throw const BackendFailure(404);
     list.removeAt(index);
     _idOwner.remove(id);
+  }
+
+  @override
+  Future<TransactionStatistics> getStatistics({
+    required String month,
+    required String today,
+  }) async {
+    calls.add('GET /transactions/statistics?month=$month&today=$today');
+    if (statisticsGate != null) await statisticsGate!.future;
+    final uid = _uid;
+    if (statisticsErrorCode != null) {
+      throw BackendFailure(int.tryParse(statisticsErrorCode!));
+    }
+    if (month.compareTo(monthOfDate(today)) > 0) {
+      throw const BackendFailure(400);
+    }
+
+    final selectedFrom = monthStart(month);
+    final selectedTo = month == monthOfDate(today) ? today : monthEnd(month);
+    final threeFrom = monthStart(shiftMonth(month, -2));
+    final threeTo = selectedTo;
+    final eligible =
+        _items(uid).where((e) => e.date.compareTo(today) <= 0).toList();
+
+    String? firstDate;
+    for (final item in eligible) {
+      if (firstDate == null || item.date.compareTo(firstDate) < 0) {
+        firstDate = item.date;
+      }
+    }
+
+    var selectedIncome = 0;
+    var selectedExpense = 0;
+    var threeIncome = 0;
+    var threeExpense = 0;
+    final top = <TransactionItem>[];
+    for (final item in eligible) {
+      if (item.date.compareTo(selectedFrom) >= 0 &&
+          item.date.compareTo(selectedTo) <= 0) {
+        if (item.isIncome) {
+          selectedIncome += item.amount;
+        } else {
+          selectedExpense += item.amount;
+        }
+        if (item.type == TransactionType.expense) top.add(item);
+      }
+      if (item.date.compareTo(threeFrom) >= 0 &&
+          item.date.compareTo(threeTo) <= 0) {
+        if (item.isIncome) {
+          threeIncome += item.amount;
+        } else {
+          threeExpense += item.amount;
+        }
+      }
+    }
+    top.sort((a, b) {
+      final amountCmp = b.amount.compareTo(a.amount);
+      if (amountCmp != 0) return amountCmp;
+      final dateCmp = b.date.compareTo(a.date);
+      if (dateCmp != 0) return dateCmp;
+      final createdCmp = b.createdAt.compareTo(a.createdAt);
+      if (createdCmp != 0) return createdCmp;
+      return b.id.compareTo(a.id);
+    });
+
+    return TransactionStatistics(
+      month: month,
+      today: today,
+      firstTransactionDate: firstDate,
+      selected: StatisticsSelected(
+        from: selectedFrom,
+        to: selectedTo,
+        totalIncome: selectedIncome,
+        totalExpense: selectedExpense,
+      ),
+      weekDivisor: weekDivisorForMonth(month, today),
+      threeMonths: StatisticsThreeMonths(
+        from: threeFrom,
+        to: threeTo,
+        totalIncome: threeIncome,
+        totalExpense: threeExpense,
+        divisor: clampMonthDivisor(firstDate, month),
+      ),
+      topExpenses: top
+          .take(3)
+          .map(
+            (e) => StatisticsTopExpense(
+              id: e.id,
+              description: e.description,
+              amount: e.amount,
+              date: e.date,
+            ),
+          )
+          .toList(),
+    );
   }
 }
 

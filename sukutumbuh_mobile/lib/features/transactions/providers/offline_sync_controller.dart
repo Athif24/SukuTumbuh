@@ -11,6 +11,7 @@ import '../../savings/models/savings_entry.dart';
 import '../../savings/models/savings_entry_page.dart';
 import '../../savings/models/savings_target.dart';
 import '../../savings/utils/savings_format.dart';
+import '../../statistics/providers/statistics_providers.dart';
 import '../models/offline_snapshot.dart';
 import '../models/queued_transaction.dart';
 import '../models/transaction.dart';
@@ -555,6 +556,12 @@ class OfflineSyncController extends Notifier<void> {
       remainingQueue,
       remainingSavingsQueue,
     );
+    // Segarkan cache statistik bulan berjalan & bulan terpilih meski layar
+    // Statistik belum pernah dibuka. Kegagalan statistik tidak menggagalkan sync.
+    await ref.read(statisticsControllerProvider.notifier).refreshAfterSync(
+          uid: uid,
+          queue: remainingQueue,
+        );
     if (!offline &&
         (!hadError || (waitingForQueuedTarget && sentTargetThisRun))) {
       _resyncRequested = true;
