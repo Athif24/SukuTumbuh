@@ -559,4 +559,42 @@ void main() {
     expect(h.state.data!.selectedTotalExpense, 0);
     expect(h.state.isLoading, false);
   });
+
+  test('transaksi dicatat saat request refreshAfterSync berjalan ikut ter-overlay',
+      () async {
+    await h.auth.signInAs('uid-A');
+    h.api.seed('uid-A', [
+      TransactionItem(
+        id: 'server',
+        type: TransactionType.expense,
+        amount: 4000,
+        description: 'Server',
+        date: today,
+        createdAt: DateTime(2026, 12, 26, 8),
+      ),
+    ]);
+    final gate = Completer<void>();
+    h.api.nextStatisticsGate = gate;
+    final refreshFuture = h.controller.refreshAfterSync();
+    await h.flush();
+    expect(h.api.nextStatisticsGate, isNull); // gate dipakai request refreshAfterSync
+
+    // Tetap offline agar create tidak memicu sync yang mengosongkan antrean.
+    h.connectivity.setConnected(false);
+    await h.container.read(transactionMutationControllerProvider.notifier).create(
+          type: TransactionType.expense,
+          amount: 1500,
+          description: 'Dicatat saat refresh',
+          date: today,
+        );
+    await h.flush();
+    expect(await h.store.readQueue('uid-A'), hasLength(1));
+
+    gate.complete();
+    await refreshFuture;
+    await h.flush();
+    expect(h.state.data!.selectedTotalExpense, 5500);
+    expect(h.state.queue, hasLength(1));
+    expect(h.state.isLoading, false);
+  });
 }

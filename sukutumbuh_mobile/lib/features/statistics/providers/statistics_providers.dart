@@ -299,10 +299,7 @@ class StatisticsController extends Notifier<StatisticsState> {
   /// sedang dipilih (jika berbeda) walau layar Statistik belum pernah dibuka,
   /// agar overlay tidak memakai cache lama setelah item antrean dihapus.
   /// Kegagalan memuat statistik tidak boleh menggagalkan sinkronisasi/mutasi.
-  Future<void> refreshAfterSync({
-    String? uid,
-    List<QueuedTransaction>? queue,
-  }) async {
+  Future<void> refreshAfterSync({String? uid}) async {
     final targetUid = uid ?? _uid;
     if (targetUid == null) return;
     final currentMonth = monthOfDate(_today());
@@ -323,7 +320,9 @@ class StatisticsController extends Notifier<StatisticsState> {
         _bumpMonthVersion(month);
         refreshed.add(month);
         if (month == state.selectedMonth && targetUid == _uid) {
-          final effectiveQueue = queue ?? await store.readQueue(targetUid);
+          // Baca ulang antrean setelah request selesai agar transaksi yang
+          // dicatat saat request berjalan ikut ter-overlay.
+          final effectiveQueue = await store.readQueue(targetUid);
           if (_currentUid() != targetUid || month != state.selectedMonth) return;
           _base = remote;
           _loadedUid = targetUid;

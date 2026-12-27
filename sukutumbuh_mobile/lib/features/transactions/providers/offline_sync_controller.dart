@@ -560,7 +560,6 @@ class OfflineSyncController extends Notifier<void> {
     // Statistik belum pernah dibuka. Kegagalan statistik tidak menggagalkan sync.
     await ref.read(statisticsControllerProvider.notifier).refreshAfterSync(
           uid: uid,
-          queue: remainingQueue,
         );
     if (!offline &&
         (!hadError || (waitingForQueuedTarget && sentTargetThisRun))) {
