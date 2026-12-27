@@ -1,13 +1,20 @@
-import { and, desc, eq, lt, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, lte, lt, or, sql } from 'drizzle-orm';
 import { HTTPException } from 'hono/http-exception';
 
 import { savingsEntries, transactions, users } from '../db/schema.js';
 import type { AppDb, VerifiedFirebaseToken } from '../middleware/auth.js';
 import {
+  clampMonthDivisor,
   decodeCursor,
   encodeCursor,
+  monthEnd,
+  monthOfDate,
+  monthStart,
+  shiftMonth,
+  type StatisticsQuery,
   type TransactionCursor,
   type TransactionType,
+  weekDivisorForMonth,
 } from '../validators/transactions.js';
 
 export type TransactionInput = {
@@ -198,4 +205,108 @@ export async function deleteTransaction(db: AppDb, uid: string, id: string) {
   if (!deleted) {
     throw new HTTPException(404, { message: 'Transaction not found' });
   }
+}
+
+export async function getTransactionsStatistics(
+  db: AppDb,
+  uid: string,
+  input: StatisticsQuery,
+) {
+  const todayMonth = monthOfDate(input.today);
+  if (input.month > todayMonth) {
+    throw new HTTPException(400, { message: 'Invalid month' });
+  }
+
+  const selectedFrom = monthStart(input.month);
+  const selectedTo = input.month === todayMonth ? input.today : monthEnd(input.month);
+  const weekDivisor = weekDivisorForMonth(input.month, input.today);
+
+  const threeMonthsFrom = monthStart(shiftMonth(input.month, -2));
+  const threeMonthsTo = selectedTo;
+
+  const [selectedRow] = await db
+    .select({
+      totalIncome: sql<string>`coalesce(sum(case when ${transactions.type} = 'income' then ${transactions.amount} else 0 end), 0)`,
+      totalExpense: sql<string>`coalesce(sum(case when ${transactions.type} = 'expense' then ${transactions.amount} else 0 end), 0)`,
+    })
+    .from(transactions)
+    .where(
+      and(
+        eq(transactions.userId, uid),
+        gte(transactions.date, selectedFrom),
+        lte(transactions.date, selectedTo),
+      ),
+    );
+
+  const [firstRow] = await db
+    .select({ firstTransactionDate: sql<string | null>`min(${transactions.date})` })
+    .from(transactions)
+    .where(and(eq(transactions.userId, uid), lte(transactions.date, input.today)));
+
+  const firstTransactionDate = firstRow?.firstTransactionDate ?? null;
+  const divisor = clampMonthDivisor(firstTransactionDate, input.month);
+
+  const [threeMonthsRow] = await db
+    .select({
+      totalIncome: sql<string>`coalesce(sum(case when ${transactions.type} = 'income' then ${transactions.amount} else 0 end), 0)`,
+      totalExpense: sql<string>`coalesce(sum(case when ${transactions.type} = 'expense' then ${transactions.amount} else 0 end), 0)`,
+    })
+    .from(transactions)
+    .where(
+      and(
+        eq(transactions.userId, uid),
+        gte(transactions.date, threeMonthsFrom),
+        lte(transactions.date, threeMonthsTo),
+      ),
+    );
+
+  const topExpenseRows = await db
+    .select({
+      id: transactions.id,
+      description: transactions.description,
+      amount: transactions.amount,
+      date: transactions.date,
+    })
+    .from(transactions)
+    .where(
+      and(
+        eq(transactions.userId, uid),
+        eq(transactions.type, 'expense'),
+        gte(transactions.date, selectedFrom),
+        lte(transactions.date, selectedTo),
+      ),
+    )
+    .orderBy(
+      desc(transactions.amount),
+      desc(transactions.date),
+      desc(transactions.createdAt),
+      desc(transactions.id),
+    )
+    .limit(3);
+
+  return {
+    month: input.month,
+    today: input.today,
+    firstTransactionDate,
+    selected: {
+      from: selectedFrom,
+      to: selectedTo,
+      totalIncome: Number(selectedRow?.totalIncome ?? 0),
+      totalExpense: Number(selectedRow?.totalExpense ?? 0),
+    },
+    weekDivisor,
+    threeMonths: {
+      from: threeMonthsFrom,
+      to: threeMonthsTo,
+      totalIncome: Number(threeMonthsRow?.totalIncome ?? 0),
+      totalExpense: Number(threeMonthsRow?.totalExpense ?? 0),
+      divisor,
+    },
+    topExpenses: topExpenseRows.map((row) => ({
+      id: row.id,
+      description: row.description,
+      amount: row.amount,
+      date: row.date,
+    })),
+  };
 }

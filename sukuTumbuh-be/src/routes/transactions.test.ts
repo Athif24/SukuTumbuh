@@ -616,3 +616,345 @@ describe('transactions — idempotensi POST (id dari client)', () => {
     await client.close();
   });
 });
+
+describe('transactions -- statistics', () => {
+  type TopExpense = { id: string; description: string; amount: number; date: string };
+  type StatisticsResponse = {
+    month: string;
+    today: string;
+    firstTransactionDate: string | null;
+    selected: { from: string; to: string; totalIncome: number; totalExpense: number };
+    weekDivisor: number;
+    threeMonths: {
+      from: string;
+      to: string;
+      totalIncome: number;
+      totalExpense: number;
+      divisor: number;
+    };
+    topExpenses: TopExpense[];
+  };
+
+  function getStats(app: ReturnType<typeof createApp>, token: string | undefined, query: string) {
+    return app.request(`/transactions/statistics?${query}`, { headers: headers(token) });
+  }
+
+  it('menolak tanpa auth / token invalid (401)', async () => {
+    const app = createTestApp(testDb.db);
+    const noAuth = await app.request('/transactions/statistics?month=2026-12&today=2026-12-27');
+    const badAuth = await getStats(app, 'invalid', 'month=2026-12&today=2026-12-27');
+    assert.equal(noAuth.status, 401);
+    assert.equal(badAuth.status, 401);
+  });
+
+  it('menolak query tidak valid dan bulan setelah bulan today (400)', async () => {
+    const app = createTestApp(testDb.db);
+    const badQueries = [
+      '',
+      'month=2026-12',
+      'today=2026-12-27',
+      'month=2026-2&today=2026-12-27',
+      'month=2026-13&today=2026-12-27',
+      'month=202612&today=2026-12-27',
+      'month=2026-12&today=2026-2-30',
+      'month=2026-12&today=2026-12-32',
+      'month=2027-01&today=2026-12-27', // month setelah bulan today
+      'month=2026-12&today=2026-11-30', // month setelah bulan today
+    ];
+    for (const query of badQueries) {
+      const res = await getStats(app, TOKEN_A, query);
+      assert.equal(res.status, 400, query);
+    }
+  });
+
+  it('weekDivisor untuk today tanggal 1,7,8,22,29,31 (bulan berjalan)', async () => {
+    const app = createTestApp(testDb.db);
+    const cases = [
+      { today: '2026-12-01', expected: 1 },
+      { today: '2026-12-07', expected: 1 },
+      { today: '2026-12-08', expected: 2 },
+      { today: '2026-12-22', expected: 4 },
+      { today: '2026-12-29', expected: 4 },
+      { today: '2026-12-31', expected: 4 },
+    ];
+    for (const c of cases) {
+      const res = await getStats(app, TOKEN_A, `month=2026-12&today=${c.today}`);
+      assert.equal(res.status, 200, c.today);
+      const body = await asJson<StatisticsResponse>(res);
+      assert.equal(body.weekDivisor, c.expected, c.today);
+      assert.equal(body.selected.to, c.today);
+      assert.equal(body.selected.from, '2026-12-01');
+    }
+  });
+
+  it('firstTransactionDate null saat user belum punya transaksi; divisor 1', async () => {
+    const { db, client } = await createTestDb();
+    const app = createTestApp(db);
+
+    const res = await getStats(app, TOKEN_A, 'month=2026-12&today=2026-12-27');
+    assert.equal(res.status, 200);
+    const body = await asJson<StatisticsResponse>(res);
+    assert.equal(body.firstTransactionDate, null);
+    assert.deepEqual(body.selected, {
+      from: '2026-12-01',
+      to: '2026-12-27',
+      totalIncome: 0,
+      totalExpense: 0,
+    });
+    assert.equal(body.weekDivisor, 4);
+    assert.deepEqual(body.threeMonths, {
+      from: '2026-10-01',
+      to: '2026-12-27',
+      totalIncome: 0,
+      totalExpense: 0,
+      divisor: 1,
+    });
+    assert.deepEqual(body.topExpenses, []);
+
+    await client.close();
+  });
+
+  it('firstTransactionDate ada, threeMonths divisor dibatasi 3 bulan, dan window melintasi tahun', async () => {
+    const { db, client } = await createTestDb();
+    const app = createTestApp(db);
+    await db.insert(schema.users).values({ firebaseUid: 'user-a', email: 'a@example.com', name: 'User A' });
+
+    // Transaksi pertama jauh sebelum 3 bulan (harus tetap jadi firstTransactionDate)
+    await db.insert(schema.transactions).values({
+      id: '10000000-0000-4000-8000-000000000001',
+      userId: 'user-a',
+      type: 'income',
+      amount: 1000,
+      description: 'Lama',
+      date: '2025-09-15',
+      createdAt: new Date('2025-09-15T00:00:00.000Z'),
+    });
+    // Transaksi di window 3 bulan (Nov 2025 - Jan 2026) termasuk batas
+    await db.insert(schema.transactions).values({
+      id: '10000000-0000-4000-8000-000000000002',
+      userId: 'user-a',
+      type: 'income',
+      amount: 200,
+      description: 'Nov',
+      date: '2025-11-01',
+      createdAt: new Date('2025-11-01T00:00:00.000Z'),
+    });
+    await db.insert(schema.transactions).values({
+      id: '10000000-0000-4000-8000-000000000003',
+      userId: 'user-a',
+      type: 'expense',
+      amount: 50,
+      description: 'Des',
+      date: '2025-12-31',
+      createdAt: new Date('2025-12-31T00:00:00.000Z'),
+    });
+    await db.insert(schema.transactions).values({
+      id: '10000000-0000-4000-8000-000000000004',
+      userId: 'user-a',
+      type: 'income',
+      amount: 300,
+      description: 'Jan',
+      date: '2026-01-05',
+      createdAt: new Date('2026-01-05T00:00:00.000Z'),
+    });
+    // Setelah today (harus diabaikan)
+    await db.insert(schema.transactions).values({
+      id: '10000000-0000-4000-8000-000000000005',
+      userId: 'user-a',
+      type: 'income',
+      amount: 9999,
+      description: 'Masa depan',
+      date: '2026-01-06',
+      createdAt: new Date('2026-01-06T00:00:00.000Z'),
+    });
+
+    const res = await getStats(app, TOKEN_A, 'month=2026-01&today=2026-01-05');
+    assert.equal(res.status, 200);
+    const body = await asJson<StatisticsResponse>(res);
+    assert.equal(body.firstTransactionDate, '2025-09-15'); // tidak dibatasi bulan terpilih
+    assert.equal(body.selected.from, '2026-01-01');
+    assert.equal(body.selected.to, '2026-01-05');
+    assert.equal(body.selected.totalIncome, 300);
+    assert.equal(body.selected.totalExpense, 0);
+    assert.equal(body.weekDivisor, 1); // day 5 => ceil(5/7)=1
+    assert.deepEqual(body.threeMonths, {
+      from: '2025-11-01',
+      to: '2026-01-05',
+      totalIncome: 500, // 200 + 300, transaksi lama & masa depan tidak masuk
+      totalExpense: 50,
+      divisor: 3, // lebih lama dari 3 bulan => cap 3
+    });
+
+    await client.close();
+  });
+
+  it('bulan terpilih sebelum transaksi pertama -> divisor 1, totals 0, firstTransactionDate tetap ada', async () => {
+    const { db, client } = await createTestDb();
+    const app = createTestApp(db);
+    await db.insert(schema.users).values({ firebaseUid: 'user-a', email: 'a@example.com', name: 'User A' });
+    await db.insert(schema.transactions).values({
+      id: '20000000-0000-4000-8000-000000000001',
+      userId: 'user-a',
+      type: 'income',
+      amount: 500,
+      description: 'Pertama',
+      date: '2026-03-10',
+      createdAt: new Date('2026-03-10T00:00:00.000Z'),
+    });
+
+    const res = await getStats(app, TOKEN_A, 'month=2026-02&today=2026-03-15');
+    assert.equal(res.status, 200);
+    const body = await asJson<StatisticsResponse>(res);
+    assert.equal(body.firstTransactionDate, '2026-03-10'); // global min <= today
+    assert.equal(body.selected.to, '2026-02-28'); // bulan lalu, akhir bulan
+    assert.equal(body.weekDivisor, 4);
+    assert.deepEqual(body.selected, {
+      from: '2026-02-01',
+      to: '2026-02-28',
+      totalIncome: 0,
+      totalExpense: 0,
+    });
+    assert.equal(body.threeMonths.from, '2025-12-01'); // tetap awal bulan (terpilih-2)
+    assert.equal(body.threeMonths.to, '2026-02-28');
+    assert.equal(body.threeMonths.totalIncome, 0);
+    assert.equal(body.threeMonths.totalExpense, 0);
+    assert.equal(body.threeMonths.divisor, 1); // bulan terpilih sebelum bulan transaksi pertama
+
+    await client.close();
+  });
+
+  it('divisor menghitung bulan transaksi pertama (1 bulan, 2 bulan) dan mengabaikan transaksi setelah today', async () => {
+    const { db, client } = await createTestDb();
+    const app = createTestApp(db);
+    await db.insert(schema.users).values({ firebaseUid: 'user-a', email: 'a@example.com', name: 'User A' });
+
+    await db.insert(schema.transactions).values({
+      id: '30000000-0000-4000-8000-000000000001',
+      userId: 'user-a',
+      type: 'income',
+      amount: 100,
+      description: 'Sekarang',
+      date: '2026-05-02',
+      createdAt: new Date('2026-05-02T00:00:00.000Z'),
+    });
+    // Transaksi setelah today tidak boleh jadi firstTransactionDate
+    await db.insert(schema.transactions).values({
+      id: '30000000-0000-4000-8000-000000000002',
+      userId: 'user-a',
+      type: 'expense',
+      amount: 50,
+      description: 'Future',
+      date: '2026-05-10',
+      createdAt: new Date('2026-05-10T00:00:00.000Z'),
+    });
+
+    const resMay = await asJson<StatisticsResponse>(
+      await getStats(app, TOKEN_A, 'month=2026-05&today=2026-05-09'),
+    );
+    assert.equal(resMay.firstTransactionDate, '2026-05-02'); // bukan 2026-05-10
+    assert.equal(resMay.threeMonths.divisor, 1);
+    assert.equal(resMay.selected.totalIncome, 100);
+    assert.equal(resMay.selected.totalExpense, 0); // expense setelah today diabaikan
+
+    // tambah transaksi bulan sebelumnya => divisor jadi 2
+    await db.insert(schema.transactions).values({
+      id: '30000000-0000-4000-8000-000000000003',
+      userId: 'user-a',
+      type: 'expense',
+      amount: 30,
+      description: 'April',
+      date: '2026-04-20',
+      createdAt: new Date('2026-04-20T00:00:00.000Z'),
+    });
+    const resMay2 = await asJson<StatisticsResponse>(
+      await getStats(app, TOKEN_A, 'month=2026-05&today=2026-05-09'),
+    );
+    assert.equal(resMay2.firstTransactionDate, '2026-04-20');
+    assert.equal(resMay2.threeMonths.divisor, 2);
+    assert.equal(resMay2.threeMonths.totalExpense, 30);
+
+    await client.close();
+  });
+
+  it('topExpenses: 3 terbesar di selected, urutan stabil, abaikan income/luar range/setelah today/tabungan', async () => {
+    const { db, client } = await createTestDb();
+    const app = createTestApp(db);
+    await db.insert(schema.users).values({ firebaseUid: 'user-a', email: 'a@example.com', name: 'User A' });
+
+    const rows = [
+      // terpilih: top 1 (amount terbesar)
+      { id: '40000000-0000-4000-8000-000000000001', type: 'expense' as const, amount: 5000, description: 'Top1', date: '2026-07-10', createdAt: new Date('2026-07-10T01:00:00.000Z') },
+      // tie amount dengan Top3, date lebih baru => menang tie
+      { id: '40000000-0000-4000-8000-000000000002', type: 'expense' as const, amount: 1000, description: 'Top2', date: '2026-07-12', createdAt: new Date('2026-07-12T01:00:00.000Z') },
+      { id: '40000000-0000-4000-8000-000000000003', type: 'expense' as const, amount: 1000, description: 'Top3', date: '2026-07-11', createdAt: new Date('2026-07-11T01:00:00.000Z') },
+      // tie amount+date, createdAt lebih baru => masuk (lebih kuat dari Top3)
+      { id: '40000000-0000-4000-8000-000000000004', type: 'expense' as const, amount: 1000, description: 'Top4-created', date: '2026-07-11', createdAt: new Date('2026-07-11T02:00:00.000Z') },
+      // tie amount+date+createdAt, id lebih besar => menang tie; tapi tetap urutan stabil
+      { id: '40000000-0000-4000-8000-000000000005', type: 'expense' as const, amount: 500, description: 'Top4-id-b', date: '2026-07-09', createdAt: new Date('2026-07-09T01:00:00.000Z') },
+      { id: '40000000-0000-4000-8000-000000000006', type: 'expense' as const, amount: 500, description: 'Top5-id-a', date: '2026-07-09', createdAt: new Date('2026-07-09T01:00:00.000Z') },
+      // harus diabaikan
+      { id: '40000000-0000-4000-8000-000000000007', type: 'income' as const, amount: 99999, description: 'Income', date: '2026-07-10', createdAt: new Date('2026-07-10T01:00:00.000Z') },
+      { id: '40000000-0000-4000-8000-000000000008', type: 'expense' as const, amount: 99999, description: 'OutOfRange', date: '2026-06-30', createdAt: new Date('2026-06-30T01:00:00.000Z') },
+      { id: '40000000-0000-4000-8000-000000000009', type: 'expense' as const, amount: 99999, description: 'AfterToday', date: '2026-07-16', createdAt: new Date('2026-07-16T01:00:00.000Z') },
+    ];
+    for (const row of rows) {
+      await db.insert(schema.transactions).values({ ...row, userId: 'user-a' });
+    }
+    // tabungan tidak boleh mempengaruhi statistik
+    await db.insert(schema.savingsTargets).values({
+      id: '50000000-0000-4000-8000-000000000001',
+      userId: 'user-a',
+      name: 'Tabungan',
+      targetAmount: 100000,
+      createdAt: new Date('2026-07-01T00:00:00.000Z'),
+    });
+    await db.insert(schema.savingsEntries).values({
+      id: '50000000-0000-4000-8000-000000000002',
+      userId: 'user-a',
+      targetId: '50000000-0000-4000-8000-000000000001',
+      type: 'deposit',
+      amount: 777,
+      note: '',
+      date: '2026-07-10',
+      createdAt: new Date('2026-07-10T00:00:00.000Z'),
+    });
+
+    const res = await getStats(app, TOKEN_A, 'month=2026-07&today=2026-07-15');
+    assert.equal(res.status, 200);
+    const body = await asJson<StatisticsResponse>(res);
+    assert.deepEqual(body.selected, {
+      from: '2026-07-01',
+      to: '2026-07-15',
+      totalIncome: 99999,
+      totalExpense: 5000 + 1000 + 1000 + 1000 + 500 + 500,
+    });
+    assert.deepEqual(body.topExpenses, [
+      { id: '40000000-0000-4000-8000-000000000001', description: 'Top1', amount: 5000, date: '2026-07-10' },
+      { id: '40000000-0000-4000-8000-000000000002', description: 'Top2', amount: 1000, date: '2026-07-12' },
+      { id: '40000000-0000-4000-8000-000000000004', description: 'Top4-created', amount: 1000, date: '2026-07-11' },
+    ]);
+
+    await client.close();
+  });
+
+  it('isolasi user: statistik tidak bocor antar user', async () => {
+    const { db, client } = await createTestDb();
+    const app = createTestApp(db);
+
+    await post(app, TOKEN_A, { ...SAMPLE, type: 'income', amount: 100, date: '2026-08-01' });
+    await post(app, TOKEN_B, { ...SAMPLE, type: 'income', amount: 999999, date: '2026-08-01' });
+    await post(app, TOKEN_B, { ...SAMPLE, type: 'expense', amount: 888888, description: 'B', date: '2026-08-02' });
+
+    const body = await asJson<StatisticsResponse>(
+      await getStats(app, TOKEN_A, 'month=2026-08&today=2026-08-15'),
+    );
+    assert.equal(body.selected.totalIncome, 100);
+    assert.equal(body.selected.totalExpense, 0);
+    assert.equal(body.threeMonths.totalIncome, 100);
+    assert.equal(body.threeMonths.totalExpense, 0);
+    assert.deepEqual(body.topExpenses, []);
+    assert.equal(body.firstTransactionDate, '2026-08-01');
+
+    await client.close();
+  });
+});

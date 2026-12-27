@@ -7,6 +7,8 @@ export const DEFAULT_TRANSACTION_LIMIT = 20;
 export const MAX_TRANSACTION_LIMIT = 100;
 const MIN_DATE = '1900-01-01';
 const MAX_DATE = '2100-12-31';
+const MIN_MONTH = '1900-01';
+const MAX_MONTH = '2100-12';
 
 export const transactionIdSchema = z.uuid();
 export const transactionTypeSchema = z.enum(['income', 'expense']);
@@ -27,6 +29,64 @@ export const dateSchema = z
   .string()
   .refine(isValidCalendarDate, 'Invalid date')
   .refine((value) => value >= MIN_DATE && value <= MAX_DATE, 'Date out of range');
+
+export function isValidMonth(value: string): boolean {
+  if (!/^\d{4}-\d{2}$/.test(value)) return false;
+  const month = Number(value.slice(5, 7));
+  return month >= 1 && month <= 12;
+}
+
+export const monthSchema = z
+  .string()
+  .refine(isValidMonth, 'Invalid month')
+  .refine((value) => value >= MIN_MONTH && value <= MAX_MONTH, 'Month out of range');
+
+export type MonthString = z.infer<typeof monthSchema>;
+
+export function monthOfDate(date: string): string {
+  return date.slice(0, 7);
+}
+
+export function monthStart(month: string): string {
+  return `${month}-01`;
+}
+
+export function monthEnd(month: string): string {
+  const [year, monthNum] = month.split('-').map(Number);
+  const lastDay = new Date(Date.UTC(year, monthNum, 0)).getUTCDate();
+  return `${month}-${String(lastDay).padStart(2, '0')}`;
+}
+
+export function shiftMonth(month: string, delta: number): string {
+  const [year, monthNum] = month.split('-').map(Number);
+  const total = year * 12 + (monthNum - 1) + delta;
+  const nextYear = Math.floor(total / 12);
+  const nextMonth = (total % 12) + 1;
+  return `${String(nextYear).padStart(4, '0')}-${String(nextMonth).padStart(2, '0')}`;
+}
+
+export function monthDiff(fromMonth: string, toMonth: string): number {
+  const [fromYear, fromMonthNum] = fromMonth.split('-').map(Number);
+  const [toYear, toMonthNum] = toMonth.split('-').map(Number);
+  return (toYear * 12 + (toMonthNum - 1)) - (fromYear * 12 + (fromMonthNum - 1));
+}
+
+export function weekDivisorForMonth(month: string, today: string): number {
+  if (month !== monthOfDate(today)) return 4;
+  const dayOfMonth = Number(today.slice(8, 10));
+  return Math.min(4, Math.ceil(dayOfMonth / 7));
+}
+
+export function clampMonthDivisor(
+  firstTransactionDate: string | null,
+  selectedMonth: string,
+): number {
+  if (!firstTransactionDate) return 1;
+  const firstMonth = monthOfDate(firstTransactionDate);
+  if (selectedMonth < firstMonth) return 1;
+  const diff = monthDiff(firstMonth, selectedMonth) + 1;
+  return Math.max(1, Math.min(3, diff));
+}
 
 const amountSchema = z.number().int().positive().max(MAX_TRANSACTION_AMOUNT);
 const descriptionSchema = z.string().trim().min(1).max(100);
@@ -61,6 +121,15 @@ export const listTransactionsQuerySchema = z.object({
     .default(DEFAULT_TRANSACTION_LIMIT),
   cursor: z.string().optional(),
 });
+
+export const statisticsQuerySchema = z
+  .object({
+    month: monthSchema,
+    today: dateSchema,
+  })
+  .strict();
+
+export type StatisticsQuery = z.infer<typeof statisticsQuerySchema>;
 
 export const cursorSchema = z.object({
   date: dateSchema,

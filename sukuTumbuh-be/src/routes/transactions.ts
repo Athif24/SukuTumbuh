@@ -7,6 +7,7 @@ import { authMiddleware } from '../middleware/auth.js';
 import {
   createTransaction,
   deleteTransaction,
+  getTransactionsStatistics,
   getTransactionsSummary,
   listTransactions,
   updateTransaction,
@@ -14,6 +15,7 @@ import {
 import {
   createTransactionSchema,
   listTransactionsQuerySchema,
+  statisticsQuerySchema,
   transactionIdSchema,
   updateTransactionSchema,
 } from '../validators/transactions.js';
@@ -61,6 +63,18 @@ transactionsRoute.get('/summary', async (c) => {
   const db = await c.get('getDb')();
   const uid = c.get('firebaseUid');
   return c.json(await getTransactionsSummary(db, uid));
+});
+
+transactionsRoute.get('/statistics', async (c) => {
+  const query = parseOrThrow(
+    statisticsQuerySchema,
+    c.req.query(),
+    'Invalid query parameters',
+  );
+
+  const db = await c.get('getDb')();
+  const uid = c.get('firebaseUid');
+  return c.json(await getTransactionsStatistics(db, uid, query));
 });
 
 transactionsRoute.get('/', async (c) => {
