@@ -234,28 +234,28 @@ class StatisticsController extends Notifier<StatisticsState> {
       final known = await _knownFirstDate(store, uid, queue);
       if (!_isCurrentLoad(generation, uid, month, version)) return;
 
-      // Bulan sebelum firstTransactionDate yang sudah diketahui (termasuk
-      // tanggal antrean) pasti 0 -> tampil Rp0 tanpa request & tanpa cache.
-      if (known.hasDate &&
-          known.firstDate != null &&
-          month.compareTo(monthOfDate(known.firstDate!)) < 0) {
-        _applyBase(
-          generation: generation,
-          uid: uid,
-          month: month,
-          base: zeroTransactionStatistics(
-            month: month,
-            today: _today(),
-            firstTransactionDate: known.firstDate,
-          ),
-          queue: queue,
-          offlineUnavailable: false,
-          error: null,
-        );
-        return;
-      }
-
       if (ref.read(offlineStatusProvider).isOffline) {
+        // Jalan pintas Rp0 hanya saat offline, hanya jika ada minimal satu
+        // cache server (antrean tidak boleh jadi satu-satunya sumber), dan
+        // bulan terpilih lebih awal dari firstTransactionDate gabungan.
+        if (known.hasServerCache &&
+            known.firstDate != null &&
+            month.compareTo(monthOfDate(known.firstDate!)) < 0) {
+          _applyBase(
+            generation: generation,
+            uid: uid,
+            month: month,
+            base: zeroTransactionStatistics(
+              month: month,
+              today: _today(),
+              firstTransactionDate: known.firstDate,
+            ),
+            queue: queue,
+            offlineUnavailable: false,
+            error: null,
+          );
+          return;
+        }
         _applyBase(
           generation: generation,
           uid: uid,
@@ -342,14 +342,20 @@ class StatisticsController extends Notifier<StatisticsState> {
 
   /// Hapus cache bulan lampau terdampak sebelum dimuat ulang, termasuk bulan
   /// yang lebih lama dari 12 bulan. Cache bulan berjalan sengaja dipertahankan.
+  /// Bila transaksi mundur ke bulan lebih awal dari firstTransactionDate cache
+  /// lama, firstTransactionDate cache yang tersisa ikut dimundurkan (divisor
+  /// dihitung ulang) agar angka lama tidak tampil sebelum request selesai.
   Future<void> invalidatePastMonths(
     String uid,
     Set<String> affectedMonths,
   ) async {
     final currentMonth = monthOfDate(_today());
     final store = ref.read(offlineStoreProvider);
-    for (final month in affectedMonths) {
-      if (month.compareTo(currentMonth) >= 0) continue;
+    final pastAffected = affectedMonths
+        .where((month) => month.compareTo(currentMonth) < 0)
+        .toList()
+      ..sort();
+    for (final month in pastAffected) {
       await store.deleteCache(uid, statisticsCacheKey(month));
       if (month == state.selectedMonth && uid == _uid) {
         _base = null;
@@ -360,6 +366,48 @@ class StatisticsController extends Notifier<StatisticsState> {
           clearBase: true,
           clearData: true,
           queue: await store.readQueue(uid),
+          offlineUnavailable: false,
+        );
+      }
+    }
+    if (pastAffected.isEmpty) return;
+    final earliestAffected = pastAffected.first;
+    final known = await _knownFirstDate(store, uid, const []);
+    if (!known.hasServerCache ||
+        known.firstDate == null ||
+        earliestAffected.compareTo(monthOfDate(known.firstDate!)) >= 0) {
+      return;
+    }
+    final shiftedFirst = '$earliestAffected-01';
+    for (var index = 0; index < 12; index++) {
+      final month = shiftMonth(currentMonth, -index);
+      final raw = await store.readCache(uid, statisticsCacheKey(month));
+      if (raw == null) continue;
+      final parsed = TransactionStatistics.fromJson(
+        jsonDecode(raw) as Map<String, dynamic>,
+      );
+      if (parsed.month != month) continue;
+      final aligned = withFirstTransactionDate(
+        parsed,
+        earliestDate(parsed.firstTransactionDate, shiftedFirst),
+      );
+      if (aligned.firstTransactionDate == parsed.firstTransactionDate &&
+          aligned.threeMonths.divisor == parsed.threeMonths.divisor) {
+        continue;
+      }
+      await _saveCache(store, uid, month, aligned);
+      _bumpMonthVersion(month);
+      if (month == state.selectedMonth && uid == _uid) {
+        final queue = await store.readQueue(uid);
+        _base = aligned;
+        _loadedUid = uid;
+        _loadedMonth = month;
+        state = state.copyWith(
+          base: aligned,
+          queue: queue,
+          data: computeStatisticsView(base: aligned, queue: queue, today: _today()),
+          clearError: true,
+          hasLoaded: true,
           offlineUnavailable: false,
         );
       }
@@ -475,7 +523,8 @@ class StatisticsController extends Notifier<StatisticsState> {
             _monthVersion(month) != version) {
           return;
         }
-        if (known.hasDate &&
+        if (ref.read(offlineStatusProvider).isOffline &&
+            known.hasServerCache &&
             known.firstDate != null &&
             month.compareTo(monthOfDate(known.firstDate!)) < 0) {
           final zero = zeroTransactionStatistics(
@@ -676,11 +725,13 @@ class StatisticsController extends Notifier<StatisticsState> {
     }
   }
 
-  Future<({bool hasDate, String? firstDate})> _knownFirstDate(
+  Future<({bool hasServerCache, bool hasDate, String? firstDate})>
+      _knownFirstDate(
     OfflineStore store,
     String uid,
     List<QueuedTransaction> queue,
   ) async {
+    var hasServerCache = false;
     var hasDate = false;
     String? firstDate;
     final currentMonth = monthOfDate(_today());
@@ -691,6 +742,7 @@ class StatisticsController extends Notifier<StatisticsState> {
         shiftMonth(currentMonth, -index),
       );
       if (cached == null) continue;
+      hasServerCache = true;
       hasDate = true;
       firstDate = earliestDate(firstDate, cached.firstTransactionDate);
     }
@@ -701,7 +753,11 @@ class StatisticsController extends Notifier<StatisticsState> {
       hasDate = true;
       firstDate = earliestDate(firstDate, item.date);
     }
-    return (hasDate: hasDate, firstDate: firstDate);
+    return (
+      hasServerCache: hasServerCache,
+      hasDate: hasDate,
+      firstDate: firstDate,
+    );
   }
 
   Future<void> _propagateFirstDate(

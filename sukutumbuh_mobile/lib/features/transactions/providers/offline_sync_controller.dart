@@ -219,6 +219,7 @@ class OfflineSyncController extends Notifier<void> {
             date: inFlight.date,
           );
           if (!_isCurrent(uid, generation)) return;
+          affectedMonths.addAll(monthsAffectedByTransaction(serverItem.date));
         }
         affectedMonths.addAll(monthsAffectedByTransaction(inFlight.date));
         confirmed.add((id: inFlight.id, revision: revision));

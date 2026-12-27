@@ -804,8 +804,17 @@ void main() {
       expect(await h.store.readCache('uid-A', statisticsCacheKey(oldMonth)), isNull);
       expect(await h.store.readCache('uid-A', statisticsCacheKey('2025-10')), isNull);
       expect(await h.store.readCache('uid-A', statisticsCacheKey('2025-11')), isNull);
+      // Cache yang tersisa tidak dihapus, tetapi firstTransactionDate-nya
+      // dimundurkan ke awal bulan terdampak paling awal & divisor dihitung ulang.
+      Future<TransactionStatistics> parse(String m) async =>
+          TransactionStatistics.fromJson(
+            jsonDecode((await h.store.readCache('uid-A', statisticsCacheKey(m)))!)
+                as Map<String, dynamic>,
+          );
       expect(await h.store.readCache('uid-A', statisticsCacheKey(untouched)), stale);
-      expect(await h.store.readCache('uid-A', statisticsCacheKey(month)), currentCache);
+      expect((await parse(month)).selected.totalExpense, 777);
+      expect((await parse(month)).firstTransactionDate, '2025-09-01');
+      expect((await parse(month)).threeMonths.divisor, 3);
 
       gate.complete();
       await refreshFuture;
@@ -964,6 +973,206 @@ void main() {
       await h.container.read(offlineSyncControllerProvider.notifier).sync();
       await h.settle();
       expect(h.statsMonths, isNotEmpty);
+    });
+
+    test('load() online tetap meminta ke server walau firstTransactionDate sudah diketahui',
+        () async {
+      await h.auth.signInAs('uid-A');
+      h.api.seed('uid-A', [
+        TransactionItem(
+          id: 's1',
+          type: TransactionType.expense,
+          amount: 5000,
+          description: 'Awal',
+          date: today,
+          createdAt: DateTime(2026, 12, 26, 8),
+        ),
+      ]);
+      await h.controller.load();
+      await h.settle();
+      h.clearStatsCalls();
+
+      await h.controller.setMonth(shiftMonth(month, -1));
+      await h.flush();
+
+      expect(h.statsMonths.contains(shiftMonth(month, -1)), true);
+      expect(h.state.offlineUnavailable, false);
+      expect(h.state.data!.selectedTotalExpense, 0);
+    });
+
+    test('recomputeFromQueue() online tidak memasang Rp0', () async {
+      await h.auth.signInAs('uid-A');
+      h.api.statisticsNextResponse = statsFor(month, today, 5000);
+      await h.controller.load();
+      await h.settle();
+      h.api.statisticsErrorCodeFor = (_) => '500';
+      await h.controller.setMonth(shiftMonth(month, -1));
+      await h.flush();
+      expect(h.state.data, isNull);
+
+      h.api.statisticsErrorCodeFor = null;
+      h.clearStatsCalls();
+      await h.controller.recomputeFromQueue();
+      expect(h.state.data, isNull);
+
+      await h.controller.load(force: true);
+      await h.flush();
+      expect(h.statsMonths.contains(shiftMonth(month, -1)), true);
+    });
+
+    test('jalan pintas Rp0 butuh cache server; antrean saja tidak cukup, tetapi boleh memundurkan tanggal pertama',
+        () async {
+      await h.auth.signInAs('uid-A');
+      await h.settle();
+      await clearCache12();
+      h.connectivity.setConnected(false);
+      await h.flush();
+      h.store.seedQueued(
+        queued('q-old', uid: 'uid-A', date: '${shiftMonth(month, -2)}-01'),
+      );
+
+      await h.controller.setMonth(shiftMonth(month, -3));
+      await h.flush();
+      expect(h.state.offlineUnavailable, true);
+      expect(h.state.data, isNull);
+
+      await h.store.saveCache(
+        'uid-A',
+        statisticsCacheKey(month),
+        jsonEncode(statsFor(month, today, 1000).toJson()),
+      );
+      await h.controller.load(force: true);
+      await h.flush();
+      expect(h.state.offlineUnavailable, false);
+      expect(h.state.data!.selectedTotalExpense, 0);
+    });
+
+    test('bulan terdampak lebih awal dari firstDate cache memundurkan cache tersisa sebelum request',
+        () async {
+      await h.auth.signInAs('uid-A');
+      h.api.seed('uid-A', [
+        TransactionItem(
+          id: 's1',
+          type: TransactionType.expense,
+          amount: 5000,
+          description: 'Awal',
+          date: '2026-11-15',
+          createdAt: DateTime(2026, 11, 15, 8),
+        ),
+      ]);
+      await h.controller.load();
+      await h.controller.previousMonth();
+      await h.settle();
+
+      Future<TransactionStatistics> readCached(String m) async =>
+          TransactionStatistics.fromJson(
+            jsonDecode((await h.store.readCache('uid-A', statisticsCacheKey(m)))!)
+                as Map<String, dynamic>,
+          );
+      expect((await readCached(month)).firstTransactionDate, '2026-11-15');
+      expect((await readCached(month)).threeMonths.divisor, 2);
+
+      final gate = Completer<void>();
+      h.api.statisticsGate = gate;
+      final future = h.controller.refreshAfterSync(
+        affectedMonths: monthsAffectedByTransaction('2026-08-10'),
+      );
+      await h.flush();
+
+      // Sebelum request selesai, cache tersisa sudah dimundurkan.
+      expect((await readCached(month)).firstTransactionDate, '2026-08-01');
+      expect((await readCached(month)).threeMonths.divisor, 3);
+      expect((await readCached(month)).threeMonths.totalExpense, 5000);
+      expect((await readCached('2026-11')).firstTransactionDate, '2026-08-01');
+      expect((await readCached('2026-11')).threeMonths.divisor, 3);
+
+      h.api.seed('uid-A', [
+        TransactionItem(
+          id: 's1',
+          type: TransactionType.expense,
+          amount: 5000,
+          description: 'Awal',
+          date: '2026-11-15',
+          createdAt: DateTime(2026, 11, 15, 8),
+        ),
+        TransactionItem(
+          id: 's2',
+          type: TransactionType.expense,
+          amount: 4000,
+          description: 'Mundur',
+          date: '2026-08-10',
+          createdAt: DateTime(2026, 8, 10, 8),
+        ),
+      ]);
+      gate.complete();
+      await future;
+      await h.settle();
+      expect((await readCached(month)).firstTransactionDate, '2026-08-10');
+      expect((await readCached(month)).threeMonths.divisor, 3);
+    });
+
+    test('bila request gagal, firstTransactionDate cache tersisa tetap dimundurkan',
+        () async {
+      await h.auth.signInAs('uid-A');
+      h.api.seed('uid-A', [
+        TransactionItem(
+          id: 's1',
+          type: TransactionType.expense,
+          amount: 5000,
+          description: 'Awal',
+          date: '2026-11-15',
+          createdAt: DateTime(2026, 11, 15, 8),
+        ),
+      ]);
+      await h.controller.load();
+      await h.settle();
+      h.api.statisticsErrorCodeFor = (_) => 'offline';
+
+      await h.controller.refreshAfterSync(
+        affectedMonths: monthsAffectedByTransaction('2026-08-10'),
+      );
+      await h.settle();
+
+      final cached = TransactionStatistics.fromJson(
+        jsonDecode((await h.store.readCache('uid-A', statisticsCacheKey(month)))!)
+            as Map<String, dynamic>,
+      );
+      expect(cached.firstTransactionDate, '2026-08-01');
+      expect(cached.threeMonths.divisor, 3);
+    });
+
+    test('PATCH replay memasukkan serverItem.date ke affectedMonths', () async {
+      await h.auth.signInAs('uid-A');
+      await h.settle();
+      await clearCache12();
+      await h.store.saveCache(
+        'uid-A',
+        statisticsCacheKey('2026-08'),
+        jsonEncode(statsFor('2026-08', today, 9999).toJson()),
+      );
+      h.api.seedWithId(
+        'uid-A',
+        TransactionItem(
+          id: 'rep',
+          type: TransactionType.expense,
+          amount: 5000,
+          description: 'Server lama',
+          date: '2026-08-10',
+          createdAt: DateTime(2026, 8, 10, 8),
+        ),
+      );
+      h.store.seedQueued(queued('rep', uid: 'uid-A', date: today, amount: 7000));
+
+      await h.container.read(offlineSyncControllerProvider.notifier).sync();
+      await h.settle();
+
+      expect(h.api.calls.contains('PATCH /transactions/rep'), true);
+      final aug = TransactionStatistics.fromJson(
+        jsonDecode(
+          (await h.store.readCache('uid-A', statisticsCacheKey('2026-08')))!,
+        ) as Map<String, dynamic>,
+      );
+      expect(aug.selected.totalExpense, 0);
     });
   });
 }
