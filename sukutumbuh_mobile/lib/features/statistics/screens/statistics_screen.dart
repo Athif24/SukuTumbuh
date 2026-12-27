@@ -50,7 +50,29 @@ class _StatisticsScreenState extends ConsumerState<StatisticsScreen> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
           children: [
-            Text('Statistik', style: Theme.of(context).textTheme.headlineLarge),
+            Row(
+              children: [
+                Image.asset(
+                  'assets/images/logo-sukutumbuh.png',
+                  height: 40,
+                  width: 40,
+                  errorBuilder: (context, error, stackTrace) => const Icon(
+                    Icons.eco,
+                    size: 36,
+                    color: AppColors.primary,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Statistik',
+                    style: Theme.of(context).textTheme.titleLarge,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
             const SizedBox(height: 12),
             if (offlineStatus.isOffline) ...[
               AppCard(
@@ -66,37 +88,40 @@ class _StatisticsScreenState extends ConsumerState<StatisticsScreen> {
               ),
               const SizedBox(height: 12),
             ],
-            Row(
-              children: [
-                IconButton(
-                  key: const Key('statistics-prev-month'),
-                  onPressed: () => controller.previousMonth(),
-                  icon: const Icon(Icons.chevron_left),
-                  color: AppColors.border,
-                  tooltip: 'Bulan sebelumnya',
-                ),
-                Expanded(
-                  child: Text(
-                    formatMonthYearId(state.selectedMonth),
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.titleLarge,
+            AppCard(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              child: Row(
+                children: [
+                  IconButton(
+                    key: const Key('statistics-prev-month'),
+                    onPressed: () => controller.previousMonth(),
+                    icon: const Icon(Icons.chevron_left),
+                    color: AppColors.border,
+                    tooltip: 'Bulan sebelumnya',
                   ),
-                ),
-                IconButton(
-                  key: const Key('statistics-next-month'),
-                  onPressed: canGoNext ? () => controller.nextMonth() : null,
-                  icon: const Icon(Icons.chevron_right),
-                  color: AppColors.border,
-                  tooltip: 'Bulan berikutnya',
-                ),
-              ],
+                  Expanded(
+                    child: Text(
+                      formatMonthYearId(state.selectedMonth),
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                  ),
+                  IconButton(
+                    key: const Key('statistics-next-month'),
+                    onPressed: canGoNext ? () => controller.nextMonth() : null,
+                    icon: const Icon(Icons.chevron_right),
+                    color: AppColors.border,
+                    tooltip: 'Bulan berikutnya',
+                  ),
+                ],
+              ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 12),
             _ModeTabs(
               selected: state.mode,
               onSelected: controller.setMode,
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
             if (state.isLoading && !state.hasLoaded) ...[
               const SizedBox(height: 80),
               const Center(child: CircularProgressIndicator()),
@@ -128,30 +153,22 @@ class _StatisticsScreenState extends ConsumerState<StatisticsScreen> {
                 ),
               ),
             ] else ...[
-              Row(
-                children: [
-                  Expanded(
-                    child: _AverageCard(
-                      label: 'Rata-rata pemasukan',
-                      amount: state.mode == StatisticsMode.perWeek
-                          ? data.averageIncomePerWeek
-                          : data.averageIncomePerMonth,
-                      color: AppColors.primary,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _AverageCard(
-                      label: 'Rata-rata pengeluaran',
-                      amount: state.mode == StatisticsMode.perWeek
-                          ? data.averageExpensePerWeek
-                          : data.averageExpensePerMonth,
-                      color: AppColors.error,
-                    ),
-                  ),
-                ],
+              _AverageCard(
+                label: 'Rata-rata pemasukan',
+                amount: state.mode == StatisticsMode.perWeek
+                    ? data.averageIncomePerWeek
+                    : data.averageIncomePerMonth,
+                color: AppColors.primary,
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 12),
+              _AverageCard(
+                label: 'Rata-rata pengeluaran',
+                amount: state.mode == StatisticsMode.perWeek
+                    ? data.averageExpensePerWeek
+                    : data.averageExpensePerMonth,
+                color: AppColors.error,
+              ),
+              const SizedBox(height: 8),
               Text(
                 state.mode == StatisticsMode.perWeek
                     ? displayPeriodPerWeek(state.selectedMonth, data.today)
@@ -159,51 +176,49 @@ class _StatisticsScreenState extends ConsumerState<StatisticsScreen> {
                         state.selectedMonth,
                         data.threeMonthsDivisor,
                       ),
-                style: Theme.of(context).textTheme.bodySmall,
+                style: const TextStyle(fontSize: 13, color: AppColors.border),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
+              _NetCard(
+                label: data.isCurrentMonth
+                    ? 'Selisih bulan ini'
+                    : 'Selisih ${monthNameId(int.parse(state.selectedMonth.split('-')[1]))}',
+                net: data.selectedNet,
+              ),
+              const SizedBox(height: 12),
               AppCard(
+                padding: const EdgeInsets.all(14),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(
-                      data.isCurrentMonth
-                          ? 'Selisih bulan ini'
-                          : 'Selisih ${monthNameId(int.parse(state.selectedMonth.split('-')[1]))}',
-                      style: Theme.of(context).textTheme.bodyMedium,
+                    const Text(
+                      'Pengeluaran terbesar',
+                      style: TextStyle(
+                        fontFamily: AppFonts.title,
+                        fontSize: 11,
+                        color: AppColors.border,
+                      ),
                     ),
-                    const SizedBox(height: 6),
-                    Text(
-                      formatRupiah(data.selectedNet),
-                      style: Theme.of(context).textTheme.displayMedium,
-                    ),
+                    const SizedBox(height: 12),
+                    if (data.topExpenses.isEmpty)
+                      const Text(
+                        'Belum ada pengeluaran',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 13, color: AppColors.border),
+                      )
+                    else
+                      ...data.topExpenses.map(
+                        (expense) => Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: _TopExpenseRow(
+                            expense: expense,
+                            totalExpense: data.selectedTotalExpense,
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               ),
-              const SizedBox(height: 16),
-              Text(
-                '3 pengeluaran terbesar',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              const SizedBox(height: 10),
-              if (data.topExpenses.isEmpty)
-                AppCard(
-                  padding: const EdgeInsets.all(16),
-                  child: const Text(
-                    'Belum ada pengeluaran',
-                    textAlign: TextAlign.center,
-                  ),
-                )
-              else
-                ...data.topExpenses.map(
-                  (expense) => Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: _TopExpenseCard(
-                      expense: expense,
-                      totalExpense: data.selectedTotalExpense,
-                    ),
-                  ),
-                ),
             ],
           ],
         ),
@@ -276,26 +291,26 @@ class _AverageCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AppCard(
-      color: color,
       padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             label,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-            ),
+            style: const TextStyle(fontSize: 14, color: AppColors.border),
           ),
           const SizedBox(height: 6),
-          Text(
-            formatRupiah(amount),
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              formatRupiah(amount),
+              maxLines: 1,
+              style: TextStyle(
+                fontFamily: AppFonts.title,
+                fontSize: 18,
+                color: color,
+              ),
             ),
           ),
         ],
@@ -304,8 +319,50 @@ class _AverageCard extends StatelessWidget {
   }
 }
 
-class _TopExpenseCard extends StatelessWidget {
-  const _TopExpenseCard({
+class _NetCard extends StatelessWidget {
+  const _NetCard({required this.label, required this.net});
+
+  final String label;
+  final int net;
+
+  @override
+  Widget build(BuildContext context) {
+    final prefix = net > 0 ? '+' : '';
+    final color = net < 0 ? AppColors.error : AppColors.primary;
+    return AppCard(
+      padding: const EdgeInsets.all(14),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: const TextStyle(fontSize: 14, color: AppColors.border),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: Text(
+                '$prefix${formatRupiah(net)}',
+                maxLines: 1,
+                style: TextStyle(
+                  fontFamily: AppFonts.title,
+                  fontSize: 14,
+                  color: color,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TopExpenseRow extends StatelessWidget {
+  const _TopExpenseRow({
     required this.expense,
     required this.totalExpense,
   });
@@ -322,70 +379,59 @@ class _TopExpenseCard extends StatelessWidget {
         ? 0.0
         : (expense.amount / totalExpense).clamp(0.0, 1.0);
 
-    return AppCard(
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  expense.description,
-                  style: Theme.of(context).textTheme.bodyMedium,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                expense.description,
+                style: const TextStyle(fontSize: 14, color: AppColors.border),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
-              const SizedBox(width: 8),
-              Text(
-                formatRupiah(expense.amount),
-                style: const TextStyle(
-                  color: AppColors.error,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Row(
-            children: [
-              Text(
-                '$percent% dari total pengeluaran',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  DateFormatter.displayIdFromYmd(expense.date),
-                  textAlign: TextAlign.right,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Container(
-            height: 8,
-            decoration: BoxDecoration(
-              color: AppColors.goldLight,
-              borderRadius: BorderRadius.circular(4),
-              border: Border.all(color: AppColors.border, width: 1),
             ),
-            child: FractionallySizedBox(
-              alignment: Alignment.centerLeft,
-              widthFactor: widthFactor,
-              child: Container(
-                decoration: BoxDecoration(
-                  color: AppColors.error,
-                  borderRadius: BorderRadius.circular(3),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text.rich(
+                TextSpan(
+                  style: const TextStyle(fontSize: 13, color: AppColors.border),
+                  children: [
+                    TextSpan(
+                      text: formatRupiah(expense.amount),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    TextSpan(text: ' ($percent%)'),
+                  ],
                 ),
+                textAlign: TextAlign.right,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Container(
+          height: 12,
+          decoration: BoxDecoration(
+            color: AppColors.goldLight,
+            borderRadius: BorderRadius.circular(AppDecorations.radius),
+            border: Border.all(color: AppColors.border, width: 2),
+          ),
+          child: FractionallySizedBox(
+            alignment: Alignment.centerLeft,
+            widthFactor: widthFactor,
+            child: Container(
+              decoration: BoxDecoration(
+                color: AppColors.error,
+                borderRadius: BorderRadius.circular(2),
               ),
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

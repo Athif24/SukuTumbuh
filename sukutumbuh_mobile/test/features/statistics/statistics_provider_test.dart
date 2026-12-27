@@ -6,6 +6,7 @@ import 'package:sukutumbuh_mobile/core/offline/offline_providers.dart';
 import 'package:sukutumbuh_mobile/core/utils/date_formatter.dart';
 import 'package:sukutumbuh_mobile/features/auth/data/auth_gateway.dart';
 import 'package:sukutumbuh_mobile/features/auth/providers/auth_providers.dart';
+import 'package:sukutumbuh_mobile/features/statistics/models/transaction_statistics.dart';
 import 'package:sukutumbuh_mobile/features/statistics/providers/statistics_providers.dart';
 import 'package:sukutumbuh_mobile/features/statistics/utils/statistics_calculator.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/queued_transaction.dart';
@@ -86,6 +87,28 @@ QueuedTransaction queued(
     serverConfirmed: serverConfirmed,
   );
 }
+
+TransactionStatistics statsFor(String month, String today, int expense) =>
+    TransactionStatistics(
+      month: month,
+      today: today,
+      firstTransactionDate: today,
+      selected: StatisticsSelected(
+        from: monthStart(month),
+        to: today,
+        totalIncome: 0,
+        totalExpense: expense,
+      ),
+      weekDivisor: weekDivisorForMonth(month, today),
+      threeMonths: StatisticsThreeMonths(
+        from: monthStart(shiftMonth(month, -2)),
+        to: today,
+        totalIncome: 0,
+        totalExpense: expense,
+        divisor: 1,
+      ),
+      topExpenses: const [],
+    );
 
 void main() {
   late _Harness h;
@@ -368,5 +391,172 @@ void main() {
         .where((c) => c.startsWith('GET /transactions/statistics'))
         .toList();
     expect(statsCalls, hasLength(1));
+  });
+
+  test('ganti bulan mengosongkan data/base, tampil loading, dan cache hanya milik bulan itu',
+      () async {
+    await h.auth.signInAs('uid-A');
+    h.api.seed('uid-A', [
+      TransactionItem(
+        id: 'des',
+        type: TransactionType.expense,
+        amount: 7000,
+        description: 'Des',
+        date: today,
+        createdAt: DateTime(2026, 12, 26, 8),
+      ),
+      TransactionItem(
+        id: 'nov',
+        type: TransactionType.expense,
+        amount: 3000,
+        description: 'Nov',
+        date: '${shiftMonth(month, -1)}-15',
+        createdAt: DateTime(2026, 11, 15, 8),
+      ),
+    ]);
+    await h.controller.load();
+    await h.flush();
+    expect(h.state.data!.selectedTotalExpense, 7000);
+    expect(h.state.base!.month, month);
+
+    final prevMonth = shiftMonth(month, -1);
+    final rawCurrent = await h.store.readCache('uid-A', statisticsCacheKey(month));
+    // Cache bulan baru sengaja berisi payload bulan lama.
+    await h.store.saveCache(
+      'uid-A',
+      statisticsCacheKey(prevMonth),
+      rawCurrent!.replaceFirst('"month":"$month"', '"month":"$prevMonth"'),
+    );
+    final gate = Completer<void>();
+    h.api.statisticsGate = gate;
+    final switchFuture = h.controller.previousMonth();
+    expect(h.state.selectedMonth, prevMonth);
+    expect(h.state.data, isNull);
+    expect(h.state.base, isNull);
+    expect(h.state.isLoading, true);
+    expect(h.state.hasLoaded, false);
+    gate.complete();
+    await switchFuture;
+    await h.flush();
+    expect(h.state.data!.month, prevMonth);
+    expect(h.state.data!.selectedTotalExpense, 3000);
+
+    // Saat offline, cache yang bukan milik bulan terpilih tidak boleh tampil.
+    final rawPrev = await h.store.readCache('uid-A', statisticsCacheKey(prevMonth));
+    await h.store.saveCache(
+      'uid-A',
+      statisticsCacheKey(prevMonth),
+      rawPrev!.replaceFirst('"month":"$prevMonth"', '"month":"$month"'),
+    );
+    h.connectivity.setConnected(false);
+    await h.controller.load(force: true);
+    await h.flush();
+    expect(h.state.data, isNull);
+    expect(h.state.offlineUnavailable, true);
+  });
+
+  test('transaksi dicatat saat request load berjalan ikut terhitung', () async {
+    await h.auth.signInAs('uid-A');
+    h.api.seed('uid-A', [
+      TransactionItem(
+        id: 's1',
+        type: TransactionType.expense,
+        amount: 5000,
+        description: 'Awal',
+        date: today,
+        createdAt: DateTime(2026, 12, 26, 8),
+      ),
+    ]);
+    final gate = Completer<void>();
+    h.api.nextStatisticsGate = gate;
+    final loadFuture = h.controller.load();
+    await Future<void>.delayed(Duration.zero);
+    // Tetap offline agar create tidak memicu sync yang mengosongkan antrean.
+    h.connectivity.setConnected(false);
+    await h.container.read(transactionMutationControllerProvider.notifier).create(
+          type: TransactionType.expense,
+          amount: 2500,
+          description: 'Dicatat saat request',
+          date: today,
+        );
+    await h.flush();
+    expect(await h.store.readQueue('uid-A'), hasLength(1));
+
+    gate.complete();
+    await loadFuture;
+    await h.flush();
+    expect(h.state.data!.selectedTotalExpense, 7500);
+    expect(h.state.queue, hasLength(1));
+    expect(h.state.isLoading, false);
+  });
+
+  test('load lama tidak menimpa state/cache bila refreshAfterSync berhasil untuk bulan itu',
+      () async {
+    await h.auth.signInAs('uid-A');
+    final gate = Completer<void>();
+    h.api.nextStatisticsGate = gate;
+    h.api.statisticsNextResponse = statsFor(month, today, 1000);
+    final loadFuture = h.controller.load();
+    await h.flush();
+    expect(h.api.nextStatisticsGate, isNull); // gate sudah dipakai request lama
+
+    h.api.seed('uid-A', [
+      TransactionItem(
+        id: 'new',
+        type: TransactionType.expense,
+        amount: 9000,
+        description: 'Baru',
+        date: today,
+        createdAt: DateTime(2026, 12, 27, 8),
+      ),
+    ]);
+    await h.controller.refreshAfterSync();
+    await h.flush();
+    expect(h.state.data!.selectedTotalExpense, 9000);
+    final cachedAfterRefresh =
+        await h.store.readCache('uid-A', statisticsCacheKey(month));
+
+    gate.complete();
+    await loadFuture;
+    await h.flush();
+    expect(h.state.data!.selectedTotalExpense, 9000);
+    expect(
+      await h.store.readCache('uid-A', statisticsCacheKey(month)),
+      cachedAfterRefresh,
+    );
+    expect(h.state.isLoading, false);
+  });
+
+  test('bila refreshAfterSync gagal, load lama tetap dipakai dan loading tidak macet',
+      () async {
+    await h.auth.signInAs('uid-A');
+    final gate = Completer<void>();
+    h.api.nextStatisticsGate = gate;
+    h.api.statisticsNextResponse = statsFor(month, today, 3000);
+    h.api.statisticsErrorCode = '500';
+    final loadFuture = h.controller.load();
+    await h.flush();
+    expect(h.api.nextStatisticsGate, isNull); // gate sudah dipakai request lama
+
+    // refreshAfterSync gagal -> versi bulan tidak naik.
+    await h.controller.refreshAfterSync();
+    h.api.statisticsErrorCode = null;
+    gate.complete();
+    await loadFuture;
+    await h.flush();
+
+    expect(h.state.data!.selectedTotalExpense, 3000);
+    expect(h.state.isLoading, false);
+    h.api.calls.removeWhere(
+      (c) => c.startsWith('GET /transactions/statistics'),
+    );
+    await h.controller.load(force: true);
+    await h.flush();
+    expect(
+      h.api.calls.where((c) => c.startsWith('GET /transactions/statistics')),
+      hasLength(1),
+    );
+    expect(h.state.data!.selectedTotalExpense, 0);
+    expect(h.state.isLoading, false);
   });
 }

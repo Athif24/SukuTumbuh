@@ -81,6 +81,7 @@ class StatisticsController extends Notifier<StatisticsState> {
   String? _loadingUidMonth;
   bool _loading = false;
   int _generation = 0;
+  final Map<String, int> _monthVersions = {};
   TransactionStatistics? _base;
   ({DateTime at, String uid, Set<String> months})? _lastSyncRefresh;
 
@@ -115,6 +116,16 @@ class StatisticsController extends Notifier<StatisticsState> {
         state.selectedMonth == month;
   }
 
+  int _monthVersion(String month) => _monthVersions[month] ?? 0;
+
+  void _bumpMonthVersion(String month) {
+    _monthVersions[month] = _monthVersion(month) + 1;
+  }
+
+  bool _isCurrentLoad(int generation, String uid, String month, int version) {
+    return _isCurrent(generation, uid, month) && _monthVersion(month) == version;
+  }
+
   Future<void> _handleAuthChanged(String? uid) async {
     _generation++;
     _loading = false;
@@ -122,6 +133,7 @@ class StatisticsController extends Notifier<StatisticsState> {
     _loadedUid = null;
     _loadedMonth = null;
     _base = null;
+    _monthVersions.clear();
     _lastSyncRefresh = null;
     state = StatisticsState.initial();
     if (uid == null || ref.read(registrationInProgressProvider)) return;
@@ -151,10 +163,16 @@ class StatisticsController extends Notifier<StatisticsState> {
     _generation++;
     _loading = false;
     _loadingUidMonth = null;
+    _loadedUid = null;
+    _loadedMonth = null;
+    _base = null;
     state = state.copyWith(
       selectedMonth: safeMonth,
-      isLoading: false,
+      clearData: true,
+      clearBase: true,
+      isLoading: true,
       clearError: true,
+      hasLoaded: false,
       offlineUnavailable: false,
     );
     await load(force: true);
@@ -170,6 +188,7 @@ class StatisticsController extends Notifier<StatisticsState> {
       _loadedUid = null;
       _loadedMonth = null;
       _base = null;
+      _monthVersions.clear();
       state = StatisticsState.initial();
       return;
     }
@@ -179,70 +198,76 @@ class StatisticsController extends Notifier<StatisticsState> {
     }
     if (_loading && _loadingUidMonth == uidMonth && !force) return;
     final generation = ++_generation;
+    final version = _monthVersion(month);
     _loading = true;
     _loadingUidMonth = uidMonth;
     state = state.copyWith(isLoading: true, clearError: true, offlineUnavailable: false);
 
     final store = ref.read(offlineStoreProvider);
-    final queue = await store.readQueue(uid);
-    if (!_isCurrent(generation, uid, month)) return;
-
-    final cached = await _readCached(store, uid, month);
-    if (!_isCurrent(generation, uid, month)) return;
-
-    if (ref.read(offlineStatusProvider).isOffline) {
-      _applyBase(
-        generation: generation,
-        uid: uid,
-        month: month,
-        base: cached,
-        queue: queue,
-        offlineUnavailable: cached == null,
-        error: null,
-      );
-      _finishLoading(generation);
-      return;
-    }
-
     try {
-      final today = _today();
-      final remote = await ref.read(transactionsApiProvider).getStatistics(
-            month: month,
-            today: today,
-          );
-      if (!_isCurrent(generation, uid, month)) return;
-      await _saveCache(store, uid, month, remote);
-      if (!_isCurrent(generation, uid, month)) return;
-      _applyBase(
-        generation: generation,
-        uid: uid,
-        month: month,
-        base: remote,
-        queue: queue,
-        offlineUnavailable: false,
-        error: null,
-      );
-    } catch (error) {
-      if (!_isCurrent(generation, uid, month)) return;
-      if (isNetworkFailure(error)) {
-        ref.read(offlineStatusProvider.notifier).reportOffline();
+      final cached = await _readCached(store, uid, month);
+      if (!_isCurrentLoad(generation, uid, month, version)) return;
+
+      if (ref.read(offlineStatusProvider).isOffline) {
+        final offlineQueue = await store.readQueue(uid);
+        if (!_isCurrentLoad(generation, uid, month, version)) return;
         _applyBase(
           generation: generation,
           uid: uid,
           month: month,
           base: cached,
-          queue: queue,
+          queue: offlineQueue,
           offlineUnavailable: cached == null,
           error: null,
         );
-      } else {
-        state = state.copyWith(
-          isLoading: false,
-          error: error,
-          hasLoaded: true,
-          queue: queue,
+        return;
+      }
+
+      try {
+        final today = _today();
+        final remote = await ref.read(transactionsApiProvider).getStatistics(
+              month: month,
+              today: today,
+            );
+        if (!_isCurrentLoad(generation, uid, month, version)) return;
+        await _saveCache(store, uid, month, remote);
+        if (!_isCurrentLoad(generation, uid, month, version)) return;
+        // Antrean dibaca ulang setelah request agar transaksi yang dicatat
+        // saat request berjalan ikut ter-overlay.
+        final freshQueue = await store.readQueue(uid);
+        if (!_isCurrentLoad(generation, uid, month, version)) return;
+        _applyBase(
+          generation: generation,
+          uid: uid,
+          month: month,
+          base: remote,
+          queue: freshQueue,
           offlineUnavailable: false,
+          error: null,
         );
+      } catch (error) {
+        if (!_isCurrentLoad(generation, uid, month, version)) return;
+        if (isNetworkFailure(error)) {
+          ref.read(offlineStatusProvider.notifier).reportOffline();
+          final offlineQueue = await store.readQueue(uid);
+          if (!_isCurrentLoad(generation, uid, month, version)) return;
+          _applyBase(
+            generation: generation,
+            uid: uid,
+            month: month,
+            base: cached,
+            queue: offlineQueue,
+            offlineUnavailable: cached == null,
+            error: null,
+          );
+        } else {
+          state = state.copyWith(
+            isLoading: false,
+            error: error,
+            hasLoaded: true,
+            offlineUnavailable: false,
+          );
+        }
       }
     } finally {
       _finishLoading(generation);
@@ -293,6 +318,9 @@ class StatisticsController extends Notifier<StatisticsState> {
         if (_currentUid() != targetUid) return;
         await _saveCache(store, targetUid, month, remote);
         if (_currentUid() != targetUid) return;
+        // Hanya refreshAfterSync yang berhasil untuk bulan ini boleh membuang
+        // load() lama; bila gagal, versi tidak naik dan load() tetap dipakai.
+        _bumpMonthVersion(month);
         refreshed.add(month);
         if (month == state.selectedMonth && targetUid == _uid) {
           final effectiveQueue = queue ?? await store.readQueue(targetUid);
@@ -300,6 +328,10 @@ class StatisticsController extends Notifier<StatisticsState> {
           _base = remote;
           _loadedUid = targetUid;
           _loadedMonth = month;
+          if (_loadingUidMonth == '$targetUid|$month') {
+            _loading = false;
+            _loadingUidMonth = null;
+          }
           state = state.copyWith(
             base: remote,
             queue: effectiveQueue,
@@ -327,12 +359,17 @@ class StatisticsController extends Notifier<StatisticsState> {
     final uid = _uid;
     if (uid == null) return;
     final month = state.selectedMonth;
+    final version = _monthVersion(month);
     final base = _base ?? state.base;
     if (base == null || base.month != month) {
       final store = ref.read(offlineStoreProvider);
       final cached = await _readCached(store, uid, month);
       final queue = await store.readQueue(uid);
-      if (uid != _uid || month != state.selectedMonth) return;
+      if (uid != _uid ||
+          month != state.selectedMonth ||
+          _monthVersion(month) != version) {
+        return;
+      }
       if (cached == null) {
         state = state.copyWith(queue: queue, hasLoaded: state.hasLoaded);
         return;
@@ -351,7 +388,11 @@ class StatisticsController extends Notifier<StatisticsState> {
       return;
     }
     final queue = await ref.read(offlineStoreProvider).readQueue(uid);
-    if (uid != _uid || month != state.selectedMonth) return;
+    if (uid != _uid ||
+        month != state.selectedMonth ||
+        _monthVersion(month) != version) {
+      return;
+    }
     state = state.copyWith(
       queue: queue,
       base: base,
@@ -369,6 +410,7 @@ class StatisticsController extends Notifier<StatisticsState> {
     _loadedUid = null;
     _loadedMonth = null;
     _base = null;
+    _monthVersions.clear();
     _lastSyncRefresh = null;
     state = StatisticsState.initial();
   }
@@ -418,9 +460,11 @@ class StatisticsController extends Notifier<StatisticsState> {
   ) async {
     final raw = await store.readCache(uid, statisticsCacheKey(month));
     if (raw == null) return null;
-    return TransactionStatistics.fromJson(
+    final parsed = TransactionStatistics.fromJson(
       jsonDecode(raw) as Map<String, dynamic>,
     );
+    // Tampilkan cache hanya jika benar-benar milik bulan yang diminta.
+    return parsed.month == month ? parsed : null;
   }
 
   Future<void> _saveCache(

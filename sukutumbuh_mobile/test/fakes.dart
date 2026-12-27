@@ -872,6 +872,8 @@ class FakeTransactionsApi implements TransactionsApi {
   String? statisticsErrorCode;
   Completer<void>? createGate;
   Completer<void>? statisticsGate;
+  Completer<void>? nextStatisticsGate;
+  TransactionStatistics? statisticsNextResponse;
 
   String get _uid {
     final user = _auth.currentFakeUser;
@@ -1064,7 +1066,13 @@ class FakeTransactionsApi implements TransactionsApi {
     required String today,
   }) async {
     calls.add('GET /transactions/statistics?month=$month&today=$today');
+    final oneShotGate = nextStatisticsGate;
+    nextStatisticsGate = null;
+    final scripted = statisticsNextResponse;
+    statisticsNextResponse = null;
+    if (oneShotGate != null) await oneShotGate.future;
     if (statisticsGate != null) await statisticsGate!.future;
+    if (scripted != null) return scripted;
     final uid = _uid;
     if (statisticsErrorCode != null) {
       throw BackendFailure(int.tryParse(statisticsErrorCode!));
