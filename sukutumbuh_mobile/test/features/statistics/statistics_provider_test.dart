@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -53,6 +54,21 @@ class _Harness {
     }
   }
 
+  Future<void> settle() async {
+    for (var i = 0; i < 100; i++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+  }
+
+  List<String> get statsMonths => api.calls
+      .where((c) => c.startsWith('GET /transactions/statistics'))
+      .map((c) => c.split('month=').last.split('&').first)
+      .toList();
+
+  void clearStatsCalls() => api.calls.removeWhere(
+        (c) => c.startsWith('GET /transactions/statistics'),
+      );
+
   Future<void> dispose() async {
     authSub.close();
     connectivity.dispose();
@@ -88,11 +104,16 @@ QueuedTransaction queued(
   );
 }
 
-TransactionStatistics statsFor(String month, String today, int expense) =>
+TransactionStatistics statsFor(
+  String month,
+  String today,
+  int expense, {
+  bool noTransactions = false,
+}) =>
     TransactionStatistics(
       month: month,
       today: today,
-      firstTransactionDate: today,
+      firstTransactionDate: noTransactions ? null : today,
       selected: StatisticsSelected(
         from: monthStart(month),
         to: today,
@@ -156,7 +177,7 @@ void main() {
     expect(h.state.data!.topExpenses.map((e) => e.id).contains('q-future'), false);
   });
 
-  test('offline memakai cache per bulan; bulan tanpa cache -> Belum tersedia offline',
+  test('offline memakai cache per bulan; bulan sebelum firstDate -> Rp0 tanpa request',
       () async {
     await h.auth.signInAs('uid-A');
     h.api.seed('uid-A', [
@@ -173,6 +194,28 @@ void main() {
     await h.flush();
     expect(h.state.data!.selectedTotalExpense, 7000);
     expect(await h.store.readCache('uid-A', statisticsCacheKey(month)), isNotNull);
+
+    h.connectivity.setConnected(false);
+    await h.controller.load(force: true);
+    await h.flush();
+    expect(h.state.offlineUnavailable, false);
+    expect(h.state.data!.selectedTotalExpense, 7000);
+
+    final callsBefore = h.api.calls.length;
+    await h.controller.previousMonth();
+    await h.flush();
+    expect(h.state.selectedMonth, shiftMonth(month, -1));
+    expect(h.state.offlineUnavailable, false);
+    expect(h.state.data!.selectedTotalExpense, 0);
+    expect(h.api.calls.length, callsBefore);
+  });
+
+  test('bulan tanpa cache dan firstTransactionDate belum diketahui -> Belum tersedia offline',
+      () async {
+    await h.auth.signInAs('uid-A');
+    h.api.statisticsNextResponse = statsFor(month, today, 7000, noTransactions: true);
+    await h.controller.load();
+    await h.flush();
 
     h.connectivity.setConnected(false);
     await h.controller.load(force: true);
@@ -350,6 +393,7 @@ void main() {
       amount: 8000,
       description: 'Diubah',
       date: today,
+      previousDate: today,
     );
     await h.flush();
     expect(
@@ -365,7 +409,7 @@ void main() {
     expect(h.state.data!.selectedTotalExpense, 8000);
 
     h.api.calls.removeWhere((c) => c.startsWith('GET /transactions/statistics'));
-    await mutations.delete('server-1');
+    await mutations.delete('server-1', previousDate: today);
     await h.flush();
     expect(
       h.api.calls.where((c) => c == 'GET /transactions/statistics?month=$month&today=$today'),
@@ -596,5 +640,330 @@ void main() {
     expect(h.state.data!.selectedTotalExpense, 5500);
     expect(h.state.queue, hasLength(1));
     expect(h.state.isLoading, false);
+  });
+
+  group('muat statistik 12 bulan untuk offline', () {
+    Future<void> clearCache12() async {
+      final current = monthOfDate(DateFormatter.todayYmd());
+      for (var i = 0; i < 12; i++) {
+        await h.store.deleteCache('uid-A', statisticsCacheKey(shiftMonth(current, -i)));
+      }
+    }
+
+    test('prefetch mengambil bulan berjalan lebih dulu, hanya sejak firstTransactionDate',
+        () async {
+      await h.auth.signInAs('uid-A');
+      h.api.seed('uid-A', [
+        TransactionItem(
+          id: 'old',
+          type: TransactionType.expense,
+          amount: 1000,
+          description: 'Tua',
+          date: '${shiftMonth(month, -2)}-01',
+          createdAt: DateTime(2026, 10, 1),
+        ),
+      ]);
+      await h.settle();
+      await clearCache12();
+      h.clearStatsCalls();
+
+      h.controller.ensureBackgroundPrefetch();
+      await h.settle();
+
+      expect(h.statsMonths, [
+        month,
+        shiftMonth(month, -1),
+        shiftMonth(month, -2),
+      ]);
+      expect(h.state.isLoading, false);
+    });
+
+    test('firstTransactionDate null dan antrean kosong -> berhenti setelah bulan berjalan',
+        () async {
+      await h.auth.signInAs('uid-A');
+      await h.settle();
+      await clearCache12();
+      h.clearStatsCalls();
+
+      h.controller.ensureBackgroundPrefetch();
+      await h.settle();
+
+      expect(h.statsMonths, [month]);
+      expect(
+        await h.store.readCache('uid-A', statisticsCacheKey(shiftMonth(month, -1))),
+        isNull,
+      );
+    });
+
+    test('single-flight, berhenti saat jaringan gagal, lanjut di kesempatan berikutnya',
+        () async {
+      await h.auth.signInAs('uid-A');
+      h.api.seed('uid-A', [
+        TransactionItem(
+          id: 'old',
+          type: TransactionType.expense,
+          amount: 1000,
+          description: 'Tua',
+          date: '${shiftMonth(month, -3)}-01',
+          createdAt: DateTime(2026, 9, 1),
+        ),
+      ]);
+      await h.settle();
+      await clearCache12();
+      h.clearStatsCalls();
+      h.api.statisticsErrorCodeFor = (m) =>
+          m == shiftMonth(month, -2) ? 'offline' : null;
+
+      h.controller.ensureBackgroundPrefetch();
+      h.controller.ensureBackgroundPrefetch();
+      await h.controller.load();
+      await h.settle();
+
+      expect(h.statsMonths, [
+        month,
+        shiftMonth(month, -1),
+        shiftMonth(month, -2),
+      ]);
+      expect(h.container.read(offlineStatusProvider).isOffline, true);
+
+      h.api.statisticsErrorCodeFor = null;
+      h.container.read(offlineStatusProvider.notifier).reportOnline();
+      h.clearStatsCalls();
+      h.controller.ensureBackgroundPrefetch();
+      await h.settle();
+
+      expect(h.statsMonths, [
+        shiftMonth(month, -2),
+        shiftMonth(month, -3),
+      ]);
+      expect(
+        await h.store.readCache('uid-A', statisticsCacheKey(shiftMonth(month, -3))),
+        isNotNull,
+      );
+    });
+
+    test('ganti akun di tengah prefetch tidak menulis cache akun lama', () async {
+      await h.auth.signInAs('uid-A');
+      h.api.seed('uid-A', [
+        TransactionItem(
+          id: 'old',
+          type: TransactionType.expense,
+          amount: 1000,
+          description: 'Tua',
+          date: '${shiftMonth(month, -2)}-01',
+          createdAt: DateTime(2026, 10, 1),
+        ),
+      ]);
+      await h.settle();
+      await clearCache12();
+      final gate = Completer<void>();
+      h.api.nextStatisticsGate = gate;
+      h.controller.ensureBackgroundPrefetch();
+      await h.flush();
+      expect(h.api.nextStatisticsGate, isNull);
+
+      await h.auth.signInAs('uid-B');
+      gate.complete();
+      await h.settle();
+
+      expect(
+        await h.store.readCache('uid-A', statisticsCacheKey(month)),
+        isNull,
+      );
+      expect(
+        await h.store.readCache('uid-B', statisticsCacheKey(month)),
+        isNotNull,
+      );
+    });
+
+    test('perubahan terkonfirmasi server: hapus cache lampau terdampak (termasuk >12 bulan) sebelum muat ulang, bulan berjalan tetap',
+        () async {
+      await h.auth.signInAs('uid-A');
+      await h.settle();
+      await clearCache12();
+      const oldMonth = '2025-09';
+      const untouched = '2025-08';
+      final stale = jsonEncode(statsFor(oldMonth, today, 12345).toJson());
+      await h.store.saveCache('uid-A', statisticsCacheKey(oldMonth), stale);
+      await h.store.saveCache('uid-A', statisticsCacheKey(untouched), stale);
+      final currentCache = jsonEncode(statsFor(month, today, 777).toJson());
+      await h.store.saveCache('uid-A', statisticsCacheKey(month), currentCache);
+      expect(
+        await h.store.readCache('uid-A', statisticsCacheKey(month)),
+        currentCache,
+      );
+
+      final gate = Completer<void>();
+      h.api.statisticsGate = gate;
+      final refreshFuture = h.controller.refreshAfterSync(
+        affectedMonths: monthsAffectedByTransaction('2025-09-10'),
+      );
+      await h.flush();
+
+      // Cache lampau terdampak sudah dibuang sebelum request selesai.
+      expect(await h.store.readCache('uid-A', statisticsCacheKey(oldMonth)), isNull);
+      expect(await h.store.readCache('uid-A', statisticsCacheKey('2025-10')), isNull);
+      expect(await h.store.readCache('uid-A', statisticsCacheKey('2025-11')), isNull);
+      expect(await h.store.readCache('uid-A', statisticsCacheKey(untouched)), stale);
+      expect(await h.store.readCache('uid-A', statisticsCacheKey(month)), currentCache);
+
+      gate.complete();
+      await refreshFuture;
+      await h.settle();
+
+      expect(await h.store.readCache('uid-A', statisticsCacheKey(oldMonth)), isNotNull);
+      expect(await h.store.readCache('uid-A', statisticsCacheKey('2025-10')), isNotNull);
+      expect(await h.store.readCache('uid-A', statisticsCacheKey('2025-11')), isNotNull);
+    });
+
+    test('item serverConfirmed ikut membuang cache lampau terdampak saat sinkronisasi',
+        () async {
+      await h.auth.signInAs('uid-A');
+      await h.settle();
+      await clearCache12();
+      const oldMonth = '2025-09';
+      final stale = jsonEncode(statsFor(oldMonth, today, 12345).toJson());
+      await h.store.saveCache('uid-A', statisticsCacheKey(oldMonth), stale);
+      h.store.seedQueued(
+        queued('confirmed', uid: 'uid-A', date: '2025-09-10', serverConfirmed: true),
+      );
+
+      await h.container.read(offlineSyncControllerProvider.notifier).sync();
+      await h.settle();
+
+      expect(await h.store.readCache('uid-A', statisticsCacheKey(oldMonth)), isNotNull);
+      final parsed = TransactionStatistics.fromJson(
+        jsonDecode(
+          (await h.store.readCache('uid-A', statisticsCacheKey(oldMonth)))!,
+        ) as Map<String, dynamic>,
+      );
+      expect(parsed.selected.totalExpense, 0);
+    });
+
+    test('update/delete online menerima tanggal lama dan menyegarkan bulan lama + baru',
+        () async {
+      await h.auth.signInAs('uid-A');
+      await h.settle();
+      await clearCache12();
+      h.api.seed('uid-A', [
+        TransactionItem(
+          id: 's-old',
+          type: TransactionType.expense,
+          amount: 5000,
+          description: 'Lama',
+          date: '2026-08-10',
+          createdAt: DateTime(2026, 8, 10, 8),
+        ),
+      ]);
+      final mutations =
+          h.container.read(transactionMutationControllerProvider.notifier);
+      h.clearStatsCalls();
+
+      await mutations.update(
+        id: 's-old',
+        type: TransactionType.expense,
+        amount: 5000,
+        description: 'Dipindah',
+        date: today,
+        previousDate: '2026-08-10',
+      );
+      await h.settle();
+
+      expect(
+        h.statsMonths,
+        containsAll(['2026-08', '2026-09', '2026-10', month]),
+      );
+      expect(h.statsMonths.contains('2027-01'), false);
+      final aug = TransactionStatistics.fromJson(
+        jsonDecode(
+          (await h.store.readCache('uid-A', statisticsCacheKey('2026-08')))!,
+        ) as Map<String, dynamic>,
+      );
+      expect(aug.selected.totalExpense, 0);
+
+      h.api.seed('uid-A', [
+        TransactionItem(
+          id: 's-del',
+          type: TransactionType.expense,
+          amount: 5000,
+          description: 'Hapus',
+          date: '2026-08-10',
+          createdAt: DateTime(2026, 8, 10, 8),
+        ),
+      ]);
+      h.clearStatsCalls();
+      await mutations.delete('s-del', previousDate: '2026-08-10');
+      await h.settle();
+
+      expect(
+        h.statsMonths,
+        containsAll(['2026-08', '2026-09', '2026-10', month]),
+      );
+    });
+
+    test('propagasi firstTransactionDate menerima null saat semua transaksi dihapus',
+        () async {
+      await h.auth.signInAs('uid-A');
+      h.api.seed('uid-A', [
+        TransactionItem(
+          id: 's1',
+          type: TransactionType.expense,
+          amount: 5000,
+          description: 'Awal',
+          date: '2026-10-01',
+          createdAt: DateTime(2026, 10, 1, 8),
+        ),
+      ]);
+      await h.controller.load();
+      await h.controller.previousMonth();
+      await h.settle();
+
+      Future<TransactionStatistics> readCached(String m) async =>
+          TransactionStatistics.fromJson(
+            jsonDecode((await h.store.readCache('uid-A', statisticsCacheKey(m)))!)
+                as Map<String, dynamic>,
+          );
+      expect((await readCached(month)).threeMonths.divisor, 3);
+      expect((await readCached(shiftMonth(month, -1))).firstTransactionDate, '2026-10-01');
+
+      h.api.seed('uid-A', const []);
+      await h.controller.refreshAfterSync();
+      await h.settle();
+
+      expect((await readCached(month)).firstTransactionDate, isNull);
+      expect((await readCached(month)).threeMonths.divisor, 1);
+      expect((await readCached(shiftMonth(month, -1))).firstTransactionDate, isNull);
+      expect((await readCached(shiftMonth(month, -1))).threeMonths.divisor, 1);
+    });
+
+    test('prefetch hanya dipicu setelah sinkronisasi selesai, termasuk jalur antrean kosong',
+        () async {
+      await h.auth.signInAs('uid-A');
+      await h.settle();
+      await clearCache12();
+      h.clearStatsCalls();
+      h.store.seedQueued(queued('q1', uid: 'uid-A', date: today));
+      h.api.createGate = Completer<void>();
+
+      final syncFuture =
+          h.container.read(offlineSyncControllerProvider.notifier).sync();
+      await h.flush();
+      expect(
+        h.container.read(offlineSyncControllerProvider.notifier).isSyncing,
+        true,
+      );
+      expect(h.statsMonths, isEmpty);
+
+      h.api.createGate!.complete();
+      await syncFuture;
+      await h.settle();
+      expect(h.statsMonths, isNotEmpty);
+
+      await clearCache12();
+      h.clearStatsCalls();
+      await h.container.read(offlineSyncControllerProvider.notifier).sync();
+      await h.settle();
+      expect(h.statsMonths, isNotEmpty);
+    });
   });
 }

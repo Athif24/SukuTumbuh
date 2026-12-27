@@ -9,6 +9,7 @@ import '../../savings/models/queued_savings.dart';
 import '../../savings/models/savings_entry_page.dart';
 import '../../savings/models/savings_target.dart';
 import '../../statistics/providers/statistics_providers.dart';
+import '../../statistics/utils/statistics_calculator.dart';
 import '../data/transactions_api.dart';
 import '../models/offline_snapshot.dart';
 import '../models/queued_transaction.dart';
@@ -874,6 +875,7 @@ class TransactionMutationController extends Notifier<AsyncValue<void>> {
     required int amount,
     required String description,
     required String date,
+    required String previousDate,
   }) async {
     state = const AsyncLoading<void>();
     final result = await AsyncValue.guard(() async {
@@ -903,13 +905,16 @@ class TransactionMutationController extends Notifier<AsyncValue<void>> {
         if (isNetworkFailure(error)) throw const OfflineMutationFailure();
         rethrow;
       }
-      await _refreshAll();
+      await _refreshAll(affectedMonths: {
+        ...monthsAffectedByTransaction(previousDate),
+        ...monthsAffectedByTransaction(date),
+      });
     });
     state = result;
     if (result.hasError) throw result.error!;
   }
 
-  Future<void> delete(String id) async {
+  Future<void> delete(String id, {required String previousDate}) async {
     state = const AsyncLoading<void>();
     final result = await AsyncValue.guard(() async {
       final handled =
@@ -927,21 +932,25 @@ class TransactionMutationController extends Notifier<AsyncValue<void>> {
         if (isNetworkFailure(error)) throw const OfflineMutationFailure();
         rethrow;
       }
-      await _refreshAll();
+      await _refreshAll(
+        affectedMonths: monthsAffectedByTransaction(previousDate),
+      );
     });
     state = result;
     if (result.hasError) throw result.error!;
   }
 
-  Future<void> _refreshAll() async {
+  Future<void> _refreshAll({Set<String>? affectedMonths}) async {
     await Future.wait([
       ref.read(transactionSummaryControllerProvider.notifier).refresh(),
       ref.read(recentTransactionsControllerProvider.notifier).refresh(),
       ref.read(transactionsListControllerProvider.notifier).refresh(),
     ]);
-    // Mutasi server saat online: segarkan cache statistik bulan berjalan &
-    // terpilih (best-effort).
-    await ref.read(statisticsControllerProvider.notifier).refreshAfterSync();
+    // Mutasi server saat online: hapus cache bulan lampau terdampak, lalu
+    // segarkan bulan itu + 2 bulan sesudahnya (best-effort).
+    await ref.read(statisticsControllerProvider.notifier).refreshAfterSync(
+          affectedMonths: affectedMonths,
+        );
   }
 }
 

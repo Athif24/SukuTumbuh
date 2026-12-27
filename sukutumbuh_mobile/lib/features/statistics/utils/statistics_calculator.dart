@@ -107,6 +107,65 @@ String? earliestDate(String? a, String? b) {
   return a.compareTo(b) <= 0 ? a : b;
 }
 
+/// Bulan yang terdampak transaksi pada [date]: bulan itu + 2 bulan sesudahnya.
+/// Tidak dibatasi 12 bulan agar penghapusan cache bulan lampau tetap mencakup
+/// transaksi lama; pemanggilan request tetap di-cap ke bulan berjalan.
+Set<String> monthsAffectedByTransaction(String date) {
+  final start = monthOfDate(date);
+  return {start, shiftMonth(start, 1), shiftMonth(start, 2)};
+}
+
+/// Respons statistik nol untuk bulan sebelum transaksi pertama yang diketahui.
+TransactionStatistics zeroTransactionStatistics({
+  required String month,
+  required String today,
+  required String? firstTransactionDate,
+}) {
+  final to = month == monthOfDate(today) ? today : monthEnd(month);
+  return TransactionStatistics(
+    month: month,
+    today: today,
+    firstTransactionDate: firstTransactionDate,
+    selected: StatisticsSelected(
+      from: monthStart(month),
+      to: to,
+      totalIncome: 0,
+      totalExpense: 0,
+    ),
+    weekDivisor: weekDivisorForMonth(month, today),
+    threeMonths: StatisticsThreeMonths(
+      from: monthStart(shiftMonth(month, -2)),
+      to: to,
+      totalIncome: 0,
+      totalExpense: 0,
+      divisor: 1,
+    ),
+    topExpenses: const [],
+  );
+}
+
+/// Menyelaraskan `firstTransactionDate` (boleh `null` bila semua transaksi
+/// dihapus) dan `threeMonths.divisor` pada cache bulan lain tanpa request.
+TransactionStatistics withFirstTransactionDate(
+  TransactionStatistics cached,
+  String? firstTransactionDate,
+) =>
+    TransactionStatistics(
+      month: cached.month,
+      today: cached.today,
+      firstTransactionDate: firstTransactionDate,
+      selected: cached.selected,
+      weekDivisor: cached.weekDivisor,
+      threeMonths: StatisticsThreeMonths(
+        from: cached.threeMonths.from,
+        to: cached.threeMonths.to,
+        totalIncome: cached.threeMonths.totalIncome,
+        totalExpense: cached.threeMonths.totalExpense,
+        divisor: clampMonthDivisor(firstTransactionDate, cached.month),
+      ),
+      topExpenses: cached.topExpenses,
+    );
+
 String formatMonthYearId(String month) {
   final parts = month.split('-');
   final monthNum = int.parse(parts[1]);

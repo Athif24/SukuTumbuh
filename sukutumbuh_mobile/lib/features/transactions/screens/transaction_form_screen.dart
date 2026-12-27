@@ -131,6 +131,7 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
           amount: amount,
           description: description,
           date: date,
+          previousDate: widget.initialTransaction!.date,
         );
       } else {
         await mutation.create(

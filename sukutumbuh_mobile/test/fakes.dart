@@ -870,6 +870,7 @@ class FakeTransactionsApi implements TransactionsApi {
   String? updateErrorCode;
   String? deleteErrorCode;
   String? statisticsErrorCode;
+  String? Function(String month)? statisticsErrorCodeFor;
   Completer<void>? createGate;
   Completer<void>? statisticsGate;
   Completer<void>? nextStatisticsGate;
@@ -1074,8 +1075,9 @@ class FakeTransactionsApi implements TransactionsApi {
     if (statisticsGate != null) await statisticsGate!.future;
     if (scripted != null) return scripted;
     final uid = _uid;
-    if (statisticsErrorCode != null) {
-      throw BackendFailure(int.tryParse(statisticsErrorCode!));
+    final errorCode = statisticsErrorCodeFor?.call(month) ?? statisticsErrorCode;
+    if (errorCode != null) {
+      throw BackendFailure(int.tryParse(errorCode));
     }
     if (month.compareTo(monthOfDate(today)) > 0) {
       throw const BackendFailure(400);

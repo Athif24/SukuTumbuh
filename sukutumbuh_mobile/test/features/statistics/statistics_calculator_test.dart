@@ -301,4 +301,37 @@ void main() {
         'Rata-rata 1 bulan: Des 2026');
     expect(monthNameId(11), 'November');
   });
+
+  group('helper muat statistik offline', () {
+    test('monthsAffectedByTransaction mencakup bulan itu + 2 sesudahnya tanpa cap', () {
+      expect(monthsAffectedByTransaction('2026-12-27'), {'2026-12', '2027-01', '2027-02'});
+      expect(monthsAffectedByTransaction('2026-01-15'), {'2026-01', '2026-02', '2026-03'});
+      expect(monthsAffectedByTransaction('2025-11-30'), {'2025-11', '2025-12', '2026-01'});
+    });
+
+    test('zeroTransactionStatistics menghasilkan total 0 dan divisor 1', () {
+      final zero = zeroTransactionStatistics(
+        month: '2026-11',
+        today: '2026-12-27',
+        firstTransactionDate: '2026-12-10',
+      );
+      expect(zero.selected.totalIncome, 0);
+      expect(zero.selected.totalExpense, 0);
+      expect(zero.selected.from, '2026-11-01');
+      expect(zero.selected.to, '2026-11-30');
+      expect(zero.threeMonths.divisor, 1);
+      expect(zero.topExpenses, isEmpty);
+      expect(zero.firstTransactionDate, '2026-12-10');
+    });
+
+    test('withFirstTransactionDate menerima tanggal mundur, maju, dan null', () {
+      final cached = stats(month: '2026-12', firstTransactionDate: '2026-12-10',
+          threeExpense: 9000, divisor: 1);
+      expect(withFirstTransactionDate(cached, '2026-10-05').threeMonths.divisor, 3);
+      expect(withFirstTransactionDate(cached, '2026-11-20').threeMonths.divisor, 2);
+      expect(withFirstTransactionDate(cached, null).threeMonths.divisor, 1);
+      expect(withFirstTransactionDate(cached, null).firstTransactionDate, isNull);
+      expect(withFirstTransactionDate(cached, '2026-10-05').threeMonths.totalExpense, 9000);
+    });
+  });
 }

@@ -145,7 +145,10 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     if (confirmed != true || !mounted) return;
 
     try {
-      await ref.read(transactionMutationControllerProvider.notifier).delete(tx.id);
+      await ref.read(transactionMutationControllerProvider.notifier).delete(
+            tx.id,
+            previousDate: tx.date,
+          );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Catatan berhasil dihapus')),

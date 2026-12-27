@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -82,11 +83,22 @@ class StatisticsController extends Notifier<StatisticsState> {
   bool _loading = false;
   int _generation = 0;
   final Map<String, int> _monthVersions = {};
+  final Set<String> _inFlightMonths = {};
+  bool _prefetchRunning = false;
+  String? _prefetchUid;
+  Object? _prefetchToken;
+  bool _prefetchReschedule = false;
   TransactionStatistics? _base;
   ({DateTime at, String uid, Set<String> months})? _lastSyncRefresh;
 
   @override
   StatisticsState build() {
+    ref.keepAlive();
+    ref.onDispose(() {
+      _prefetchToken = Object();
+      _prefetchRunning = false;
+      _prefetchReschedule = false;
+    });
     final authSub = ref.listen<AsyncValue<AppAuthUser?>>(
       authStateChangesProvider,
       (previous, next) {
@@ -110,8 +122,11 @@ class StatisticsController extends Notifier<StatisticsState> {
 
   String _today() => DateFormatter.todayYmd();
 
+  bool _isUid(String uid) => ref.mounted && _currentUid() == uid;
+
   bool _isCurrent(int generation, String uid, String month) {
-    return generation == _generation &&
+    return ref.mounted &&
+        generation == _generation &&
         ref.read(authGatewayProvider).currentUser?.uid == uid &&
         state.selectedMonth == month;
   }
@@ -135,6 +150,8 @@ class StatisticsController extends Notifier<StatisticsState> {
     _base = null;
     _monthVersions.clear();
     _lastSyncRefresh = null;
+    _prefetchToken = Object();
+    _prefetchReschedule = false;
     state = StatisticsState.initial();
     if (uid == null || ref.read(registrationInProgressProvider)) return;
     await load(force: true);
@@ -189,6 +206,8 @@ class StatisticsController extends Notifier<StatisticsState> {
       _loadedMonth = null;
       _base = null;
       _monthVersions.clear();
+      _prefetchToken = Object();
+      _prefetchReschedule = false;
       state = StatisticsState.initial();
       return;
     }
@@ -204,19 +223,45 @@ class StatisticsController extends Notifier<StatisticsState> {
     state = state.copyWith(isLoading: true, clearError: true, offlineUnavailable: false);
 
     final store = ref.read(offlineStoreProvider);
+    final inFlightKey = '$uid|$month';
+    _inFlightMonths.add(inFlightKey);
     try {
       final cached = await _readCached(store, uid, month);
       if (!_isCurrentLoad(generation, uid, month, version)) return;
 
+      final queue = await store.readQueue(uid);
+      if (!_isCurrentLoad(generation, uid, month, version)) return;
+      final known = await _knownFirstDate(store, uid, queue);
+      if (!_isCurrentLoad(generation, uid, month, version)) return;
+
+      // Bulan sebelum firstTransactionDate yang sudah diketahui (termasuk
+      // tanggal antrean) pasti 0 -> tampil Rp0 tanpa request & tanpa cache.
+      if (known.hasDate &&
+          known.firstDate != null &&
+          month.compareTo(monthOfDate(known.firstDate!)) < 0) {
+        _applyBase(
+          generation: generation,
+          uid: uid,
+          month: month,
+          base: zeroTransactionStatistics(
+            month: month,
+            today: _today(),
+            firstTransactionDate: known.firstDate,
+          ),
+          queue: queue,
+          offlineUnavailable: false,
+          error: null,
+        );
+        return;
+      }
+
       if (ref.read(offlineStatusProvider).isOffline) {
-        final offlineQueue = await store.readQueue(uid);
-        if (!_isCurrentLoad(generation, uid, month, version)) return;
         _applyBase(
           generation: generation,
           uid: uid,
           month: month,
           base: cached,
-          queue: offlineQueue,
+          queue: queue,
           offlineUnavailable: cached == null,
           error: null,
         );
@@ -270,6 +315,7 @@ class StatisticsController extends Notifier<StatisticsState> {
         }
       }
     } finally {
+      _inFlightMonths.remove(inFlightKey);
       _finishLoading(generation);
     }
   }
@@ -294,36 +340,77 @@ class StatisticsController extends Notifier<StatisticsState> {
     }
   }
 
+  /// Hapus cache bulan lampau terdampak sebelum dimuat ulang, termasuk bulan
+  /// yang lebih lama dari 12 bulan. Cache bulan berjalan sengaja dipertahankan.
+  Future<void> invalidatePastMonths(
+    String uid,
+    Set<String> affectedMonths,
+  ) async {
+    final currentMonth = monthOfDate(_today());
+    final store = ref.read(offlineStoreProvider);
+    for (final month in affectedMonths) {
+      if (month.compareTo(currentMonth) >= 0) continue;
+      await store.deleteCache(uid, statisticsCacheKey(month));
+      if (month == state.selectedMonth && uid == _uid) {
+        _base = null;
+        _loadedUid = null;
+        _loadedMonth = null;
+        _bumpMonthVersion(month);
+        state = state.copyWith(
+          clearBase: true,
+          clearData: true,
+          queue: await store.readQueue(uid),
+          offlineUnavailable: false,
+        );
+      }
+    }
+  }
+
   /// Dipanggil setelah sinkronisasi server sukses / mutasi server online.
-  /// Memuat ulang dan menyimpan cache statistik bulan berjalan dan bulan yang
-  /// sedang dipilih (jika berbeda) walau layar Statistik belum pernah dibuka,
-  /// agar overlay tidak memakai cache lama setelah item antrean dihapus.
-  /// Kegagalan memuat statistik tidak boleh menggagalkan sinkronisasi/mutasi.
-  Future<void> refreshAfterSync({String? uid}) async {
+  /// Untuk perubahan yang terkonfirmasi server, cache bulan lampau terdampak
+  /// dihapus lebih dulu lalu bulan itu + 2 bulan sesudahnya dimuat ulang,
+  /// bersama bulan berjalan & bulan terpilih. Best-effort: kegagalan statistik
+  /// tidak boleh menggagalkan sinkronisasi/mutasi.
+  Future<void> refreshAfterSync({
+    String? uid,
+    Set<String>? affectedMonths,
+  }) async {
     final targetUid = uid ?? _uid;
     if (targetUid == null) return;
     final currentMonth = monthOfDate(_today());
-    final months = <String>{currentMonth, state.selectedMonth};
+    final changes = affectedMonths ?? const <String>{};
+    if (changes.isNotEmpty) {
+      await invalidatePastMonths(targetUid, changes);
+    }
+    final rawMonths = <String>{currentMonth, state.selectedMonth, ...changes};
+    final months = rawMonths
+        .where((month) => month.compareTo(currentMonth) <= 0)
+        .toList();
     final store = ref.read(offlineStoreProvider);
     final api = ref.read(transactionsApiProvider);
     final refreshed = <String>{};
+    String? latestFirstDate;
     for (final month in months) {
-      if (_currentUid() != targetUid) return;
+      if (!_isUid(targetUid)) return;
+      final key = '$targetUid|$month';
+      _inFlightMonths.add(key);
+      final version = _monthVersion(month);
       try {
         final today = _today();
         final remote = await api.getStatistics(month: month, today: today);
-        if (_currentUid() != targetUid) return;
+        if (!_isUid(targetUid) || _monthVersion(month) != version) return;
         await _saveCache(store, targetUid, month, remote);
-        if (_currentUid() != targetUid) return;
+        if (!_isUid(targetUid)) return;
         // Hanya refreshAfterSync yang berhasil untuk bulan ini boleh membuang
         // load() lama; bila gagal, versi tidak naik dan load() tetap dipakai.
         _bumpMonthVersion(month);
         refreshed.add(month);
+        latestFirstDate = remote.firstTransactionDate;
         if (month == state.selectedMonth && targetUid == _uid) {
           // Baca ulang antrean setelah request selesai agar transaksi yang
           // dicatat saat request berjalan ikut ter-overlay.
           final effectiveQueue = await store.readQueue(targetUid);
-          if (_currentUid() != targetUid || month != state.selectedMonth) return;
+          if (!_isUid(targetUid) || month != state.selectedMonth) return;
           _base = remote;
           _loadedUid = targetUid;
           _loadedMonth = month;
@@ -347,14 +434,24 @@ class StatisticsController extends Notifier<StatisticsState> {
         }
       } catch (_) {
         // Best-effort: jangan menggagalkan sinkronisasi/mutasi.
+      } finally {
+        _inFlightMonths.remove(key);
       }
     }
     if (refreshed.isNotEmpty) {
       _lastSyncRefresh = (at: DateTime.now(), uid: targetUid, months: refreshed);
+      // Propagasi firstTransactionDate (bisa null bila semua transaksi dihapus)
+      // ke seluruh cache milik akun tanpa request tambahan.
+      await _propagateFirstDate(store, targetUid, latestFirstDate);
+    }
+    if (ref.mounted &&
+        !ref.read(offlineSyncControllerProvider.notifier).isSyncing) {
+      ensureBackgroundPrefetch();
     }
   }
 
   Future<void> recomputeFromQueue() async {
+    if (!ref.mounted) return;
     final uid = _uid;
     if (uid == null) return;
     final month = state.selectedMonth;
@@ -364,12 +461,41 @@ class StatisticsController extends Notifier<StatisticsState> {
       final store = ref.read(offlineStoreProvider);
       final cached = await _readCached(store, uid, month);
       final queue = await store.readQueue(uid);
-      if (uid != _uid ||
+      if (!ref.mounted ||
+          uid != _uid ||
           month != state.selectedMonth ||
           _monthVersion(month) != version) {
         return;
       }
       if (cached == null) {
+        final known = await _knownFirstDate(store, uid, queue);
+        if (!ref.mounted ||
+            uid != _uid ||
+            month != state.selectedMonth ||
+            _monthVersion(month) != version) {
+          return;
+        }
+        if (known.hasDate &&
+            known.firstDate != null &&
+            month.compareTo(monthOfDate(known.firstDate!)) < 0) {
+          final zero = zeroTransactionStatistics(
+            month: month,
+            today: _today(),
+            firstTransactionDate: known.firstDate,
+          );
+          _base = zero;
+          _loadedUid = uid;
+          _loadedMonth = month;
+          state = state.copyWith(
+            base: zero,
+            queue: queue,
+            data: computeStatisticsView(base: zero, queue: queue, today: _today()),
+            hasLoaded: true,
+            offlineUnavailable: false,
+            clearError: true,
+          );
+          return;
+        }
         state = state.copyWith(queue: queue, hasLoaded: state.hasLoaded);
         return;
       }
@@ -387,7 +513,8 @@ class StatisticsController extends Notifier<StatisticsState> {
       return;
     }
     final queue = await ref.read(offlineStoreProvider).readQueue(uid);
-    if (uid != _uid ||
+    if (!ref.mounted ||
+        uid != _uid ||
         month != state.selectedMonth ||
         _monthVersion(month) != version) {
       return;
@@ -411,6 +538,8 @@ class StatisticsController extends Notifier<StatisticsState> {
     _base = null;
     _monthVersions.clear();
     _lastSyncRefresh = null;
+    _prefetchToken = Object();
+    _prefetchReschedule = false;
     state = StatisticsState.initial();
   }
 
@@ -449,6 +578,152 @@ class StatisticsController extends Notifier<StatisticsState> {
     if (generation == _generation) {
       _loading = false;
       _loadingUidMonth = null;
+    }
+  }
+
+  /// Prefetch 12 bulan di belakang layar setelah sinkronisasi selesai.
+  /// Tidak pernah di-await, satu loop aktif per akun, berhenti bila jaringan
+  /// gagal / akun berganti / sinkronisasi mulai lagi.
+  bool _prefetchActive(String uid, Object token) =>
+      ref.mounted && identical(_prefetchToken, token) && _isUid(uid);
+
+  void ensureBackgroundPrefetch() {
+    if (!ref.mounted) return;
+    final uid = _uid;
+    if (uid == null || ref.read(offlineStatusProvider).isOffline) return;
+    if (ref.read(offlineSyncControllerProvider.notifier).isSyncing) return;
+    if (_prefetchRunning) {
+      if (_prefetchUid != uid) _prefetchReschedule = true;
+      return;
+    }
+    _prefetchRunning = true;
+    _prefetchUid = uid;
+    final token = Object();
+    _prefetchToken = token;
+    unawaited(_runPrefetch(uid, token));
+  }
+
+  Future<void> _runPrefetch(String uid, Object token) async {
+    final store = ref.read(offlineStoreProvider);
+    final api = ref.read(transactionsApiProvider);
+    try {
+      final today = _today();
+      final currentMonth = monthOfDate(today);
+      // Bulan berjalan lebih dulu, lalu 11 bulan sebelumnya.
+      final months = List<String>.generate(
+        12,
+        (index) => shiftMonth(currentMonth, -index),
+      );
+      for (final month in months) {
+        if (!_prefetchActive(uid, token) ||
+            ref.read(offlineStatusProvider).isOffline ||
+            ref.read(offlineSyncControllerProvider.notifier).isSyncing) {
+          return;
+        }
+        final cached = await _readCached(store, uid, month);
+        if (!_prefetchActive(uid, token)) return;
+        final queue = await store.readQueue(uid);
+        if (!_prefetchActive(uid, token)) return;
+        final known = await _knownFirstDate(store, uid, queue);
+        if (!_prefetchActive(uid, token)) return;
+        // firstTransactionDate null (tidak ada transaksi server) dan antrean
+        // kosong -> semua bulan 0, hentikan prefetch.
+        if (known.hasDate && known.firstDate == null && queue.isEmpty) return;
+        if (known.hasDate &&
+            known.firstDate != null &&
+            month.compareTo(monthOfDate(known.firstDate!)) < 0) {
+          continue;
+        }
+        if (cached != null) continue;
+        final key = '$uid|$month';
+        if (_inFlightMonths.contains(key)) continue;
+        _inFlightMonths.add(key);
+        final version = _monthVersion(month);
+        try {
+          final remote = await api.getStatistics(month: month, today: today);
+          if (!_prefetchActive(uid, token) ||
+              _monthVersion(month) != version) {
+            return;
+          }
+          await _saveCache(store, uid, month, remote);
+          if (!_prefetchActive(uid, token) ||
+              _monthVersion(month) != version) {
+            return;
+          }
+          await _propagateFirstDate(store, uid, remote.firstTransactionDate);
+        } on BackendFailure catch (error) {
+          if (_prefetchActive(uid, token) && isNetworkFailure(error)) {
+            ref.read(offlineStatusProvider.notifier).reportOffline();
+            return;
+          }
+          // Error non-jaringan: lewati bulan ini, lanjut ke berikutnya.
+        } catch (_) {
+          return;
+        } finally {
+          _inFlightMonths.remove(key);
+        }
+      }
+    } finally {
+      if (ref.mounted && identical(_prefetchToken, token)) {
+        _prefetchRunning = false;
+        _prefetchUid = null;
+        _prefetchToken = null;
+        if (_prefetchReschedule) {
+          _prefetchReschedule = false;
+          ensureBackgroundPrefetch();
+        }
+      }
+    }
+  }
+
+  Future<({bool hasDate, String? firstDate})> _knownFirstDate(
+    OfflineStore store,
+    String uid,
+    List<QueuedTransaction> queue,
+  ) async {
+    var hasDate = false;
+    String? firstDate;
+    final currentMonth = monthOfDate(_today());
+    for (var index = 0; index < 12; index++) {
+      final cached = await _readCached(
+        store,
+        uid,
+        shiftMonth(currentMonth, -index),
+      );
+      if (cached == null) continue;
+      hasDate = true;
+      firstDate = earliestDate(firstDate, cached.firstTransactionDate);
+    }
+    final today = _today();
+    for (final item in queue) {
+      if (!countsTowardBalance(item.status) || item.serverConfirmed) continue;
+      if (item.date.compareTo(today) > 0) continue;
+      hasDate = true;
+      firstDate = earliestDate(firstDate, item.date);
+    }
+    return (hasDate: hasDate, firstDate: firstDate);
+  }
+
+  Future<void> _propagateFirstDate(
+    OfflineStore store,
+    String uid,
+    String? firstDate,
+  ) async {
+    final currentMonth = monthOfDate(_today());
+    for (var index = 0; index < 12; index++) {
+      final month = shiftMonth(currentMonth, -index);
+      final raw = await store.readCache(uid, statisticsCacheKey(month));
+      if (raw == null) continue;
+      final parsed = TransactionStatistics.fromJson(
+        jsonDecode(raw) as Map<String, dynamic>,
+      );
+      if (parsed.month != month) continue;
+      final aligned = withFirstTransactionDate(parsed, firstDate);
+      if (aligned.firstTransactionDate == parsed.firstTransactionDate &&
+          aligned.threeMonths.divisor == parsed.threeMonths.divisor) {
+        continue;
+      }
+      await _saveCache(store, uid, month, aligned);
     }
   }
 

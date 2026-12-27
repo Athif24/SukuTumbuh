@@ -12,6 +12,7 @@ import '../../savings/models/savings_entry_page.dart';
 import '../../savings/models/savings_target.dart';
 import '../../savings/utils/savings_format.dart';
 import '../../statistics/providers/statistics_providers.dart';
+import '../../statistics/utils/statistics_calculator.dart';
 import '../models/offline_snapshot.dart';
 import '../models/queued_transaction.dart';
 import '../models/transaction.dart';
@@ -62,6 +63,9 @@ class OfflineSyncController extends Notifier<void> {
       generation == _generation &&
       ref.read(authGatewayProvider).currentUser?.uid == uid;
 
+  /// `true` saat antrean sedang dikirim; prefetch tidak boleh jalan bersamaan.
+  bool get isSyncing => _runToken != null;
+
   /// Membatalkan sinkronisasi yang sedang berjalan untuk akun aktif
   /// (dipanggil sebelum Keluar / Hapus Akun).
   void cancelForCurrentUser() {
@@ -109,6 +113,11 @@ class OfflineSyncController extends Notifier<void> {
         _runToken = null;
         _resyncRequested = false;
         _pendingForceRefresh = false;
+        // Prefetch hanya setelah seluruh siklus sync selesai (termasuk jalur
+        // antrean kosong), tidak saat antrean sedang dikirim.
+        if (_isCurrent(uid, generation)) {
+          ref.read(statisticsControllerProvider.notifier).ensureBackgroundPrefetch();
+        }
       }
     }
   }
@@ -154,6 +163,7 @@ class OfflineSyncController extends Notifier<void> {
 
     final confirmed = <({String id, int revision})>[];
     final confirmedSavings = <({String id, int revision})>[];
+    final affectedMonths = <String>{};
     var hadError = false;
     var offline = false;
     var savingsRefreshRequested = false;
@@ -169,6 +179,7 @@ class OfflineSyncController extends Notifier<void> {
       if (item.serverConfirmed) {
         // POST sudah sukses sebelumnya, hanya snapshot yang gagal; cukup
         // tampung untuk dihapus bersama snapshot baru (tanpa POST ulang).
+        affectedMonths.addAll(monthsAffectedByTransaction(item.date));
         confirmed.add((id: item.id, revision: item.revision));
         continue;
       }
@@ -209,6 +220,7 @@ class OfflineSyncController extends Notifier<void> {
           );
           if (!_isCurrent(uid, generation)) return;
         }
+        affectedMonths.addAll(monthsAffectedByTransaction(inFlight.date));
         confirmed.add((id: inFlight.id, revision: revision));
       } on BackendFailure catch (e) {
         if (!_isCurrent(uid, generation)) return;
@@ -238,11 +250,13 @@ class OfflineSyncController extends Notifier<void> {
       try {
         await api.deleteTransaction(item.id);
         if (!_isCurrent(uid, generation)) return;
+        affectedMonths.addAll(monthsAffectedByTransaction(item.date));
         confirmed.add((id: item.id, revision: item.revision));
       } on BackendFailure catch (e) {
         if (!_isCurrent(uid, generation)) return;
         if (e.statusCode == 404) {
           // Sudah terhapus di server / belum pernah tersimpan → sukses.
+          affectedMonths.addAll(monthsAffectedByTransaction(item.date));
           confirmed.add((id: item.id, revision: item.revision));
           continue;
         }
@@ -560,6 +574,7 @@ class OfflineSyncController extends Notifier<void> {
     // Statistik belum pernah dibuka. Kegagalan statistik tidak menggagalkan sync.
     await ref.read(statisticsControllerProvider.notifier).refreshAfterSync(
           uid: uid,
+          affectedMonths: affectedMonths,
         );
     if (!offline &&
         (!hadError || (waitingForQueuedTarget && sentTargetThisRun))) {
