@@ -181,6 +181,8 @@ void main() {
     await settle(tester);
     expect(location(tester), '/profile');
 
+    await tester.ensureVisible(find.widgetWithText(AppButton, 'Keluar'));
+    await tester.pump();
     await tester.tap(find.widgetWithText(AppButton, 'Keluar'));
     await settle(tester);
     expect(find.text('Antrean belum terkirim'), findsOneWidget);
@@ -198,6 +200,8 @@ void main() {
     expect(auth.currentFakeUser?.uid, 'uid-1');
     expect(await store.readQueue('uid-1'), hasLength(1));
 
+    await tester.ensureVisible(find.widgetWithText(AppButton, 'Keluar'));
+    await tester.pump();
     await tester.tap(find.widgetWithText(AppButton, 'Keluar'));
     await settle(tester);
     await tester.tap(find.descendant(
@@ -240,6 +244,8 @@ void main() {
 
     await tester.tap(find.byTooltip('Profil'));
     await settle(tester);
+    await tester.ensureVisible(find.widgetWithText(AppButton, 'Hapus Akun'));
+    await tester.pump();
     await tester.tap(find.widgetWithText(AppButton, 'Hapus Akun'));
     await settle(tester);
     expect(find.text('Hapus Akun?'), findsOneWidget);

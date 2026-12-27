@@ -87,6 +87,8 @@ void main() {
     Future<void> openDeleteDialog(WidgetTester tester) async {
       await tester.tap(find.byTooltip('Profil'));
       await settle(tester);
+      await tester.ensureVisible(find.widgetWithText(AppButton, 'Hapus Akun'));
+      await tester.pump();
       await tester.tap(find.widgetWithText(AppButton, 'Hapus Akun'));
       await settle(tester);
       await tester.enterText(find.byType(TextFormField).last, 'rahasia123');

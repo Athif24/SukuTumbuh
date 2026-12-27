@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/offline/offline_providers.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../reminders/models/reminder_settings.dart';
+import '../../reminders/providers/reminder_providers.dart';
 import '../../../shared/widgets/app_button.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_text_field.dart';
@@ -37,7 +39,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) ref.read(profileControllerProvider.notifier).load();
+      if (!mounted) return;
+      ref.read(profileControllerProvider.notifier).load();
+      ref.read(reminderControllerProvider.notifier).loadForCurrentUser();
     });
   }
 
@@ -208,6 +212,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final profile = profileState.value;
     final currentUser = ref.watch(authStateChangesProvider).value;
     final email = profile?.email ?? currentUser?.email;
+    final reminderState = ref.watch(reminderControllerProvider);
 
     ref.listen<AsyncValue<Profile?>>(
       profileControllerProvider,
@@ -275,6 +280,25 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   ),
                 ),
                 const SizedBox(height: 20),
+                _DailyReminderSection(
+                  state: reminderState,
+                  onToggleExpense: (enabled) => ref
+                      .read(reminderControllerProvider.notifier)
+                      .setExpenseEnabled(enabled),
+                  onToggleIncome: (enabled) => ref
+                      .read(reminderControllerProvider.notifier)
+                      .setIncomeEnabled(enabled),
+                  onPickExpenseTime: (time) => ref
+                      .read(reminderControllerProvider.notifier)
+                      .setExpenseTime(time),
+                  onPickIncomeTime: (time) => ref
+                      .read(reminderControllerProvider.notifier)
+                      .setIncomeTime(time),
+                  onRequestPermission: () => ref
+                      .read(reminderControllerProvider.notifier)
+                      .requestPermissionFromUser(),
+                ),
+                const SizedBox(height: 20),
                 if (_successMessage != null) ...[
                   Container(
                     padding: const EdgeInsets.all(12),
@@ -305,6 +329,241 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       : () => _confirmDelete(email),
                 ),
               ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DailyReminderSection extends StatelessWidget {
+  const _DailyReminderSection({
+    required this.state,
+    required this.onToggleExpense,
+    required this.onToggleIncome,
+    required this.onPickExpenseTime,
+    required this.onPickIncomeTime,
+    required this.onRequestPermission,
+  });
+
+  final ReminderUiState state;
+  final ValueChanged<bool> onToggleExpense;
+  final ValueChanged<bool> onToggleIncome;
+  final ValueChanged<TimeOfDay> onPickExpenseTime;
+  final ValueChanged<TimeOfDay> onPickIncomeTime;
+  final VoidCallback onRequestPermission;
+
+  Future<void> _pickTime(
+    BuildContext context,
+    TimeOfDay initial,
+    ValueChanged<TimeOfDay> onPicked,
+  ) async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: initial,
+      builder: (context, child) {
+        return MediaQuery(
+          data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+          child: child!,
+        );
+      },
+    );
+    if (picked != null) onPicked(picked);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final granted = state.permissionGranted;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Pengingat harian',
+          style: TextStyle(
+            fontFamily: AppFonts.title,
+            fontSize: 12,
+            color: AppColors.border,
+          ),
+        ),
+        const SizedBox(height: 12),
+        AppCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _ReminderToggleRow(
+                label: 'Ingatkan catat pengeluaran',
+                checked: granted && state.settings.expenseEnabled,
+                onChanged: onToggleExpense,
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Jam',
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.border,
+                  fontSize: 13,
+                ),
+              ),
+              const SizedBox(height: 6),
+              _ReminderTimeBox(
+                time: formatReminderTime(
+                  state.settings.expenseHour,
+                  state.settings.expenseMinute,
+                ),
+                onTap: () => _pickTime(
+                  context,
+                  state.settings.expenseTime,
+                  onPickExpenseTime,
+                ),
+              ),
+              const SizedBox(height: 14),
+              _ReminderToggleRow(
+                label: 'Ingatkan catat pemasukan',
+                checked: granted && state.settings.incomeEnabled,
+                onChanged: onToggleIncome,
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Jam',
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.border,
+                  fontSize: 13,
+                ),
+              ),
+              const SizedBox(height: 6),
+              _ReminderTimeBox(
+                time: formatReminderTime(
+                  state.settings.incomeHour,
+                  state.settings.incomeMinute,
+                ),
+                onTap: () => _pickTime(
+                  context,
+                  state.settings.incomeTime,
+                  onPickIncomeTime,
+                ),
+              ),
+              if (!granted) ...[
+                const SizedBox(height: 14),
+                const Text(
+                  'Notifikasi belum diizinkan',
+                  style: TextStyle(
+                    color: AppColors.border,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                AppButton(
+                  label: 'Izinkan',
+                  onPressed: onRequestPermission,
+                ),
+                if (state.devicePrompted) ...[
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Pengaturan HP > Aplikasi > SukuTumbuh > Notifikasi',
+                    style: TextStyle(color: AppColors.border, fontSize: 12),
+                  ),
+                ],
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ReminderToggleRow extends StatelessWidget {
+  const _ReminderToggleRow({
+    required this.label,
+    required this.checked,
+    required this.onChanged,
+  });
+
+  final String label;
+  final bool checked;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 44,
+      child: InkWell(
+        onTap: () => onChanged(!checked),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                style: const TextStyle(
+                  fontFamily: AppFonts.body,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 14,
+                  color: AppColors.border,
+                ),
+              ),
+            ),
+            Checkbox(
+              value: checked,
+              onChanged: (value) => onChanged(value ?? false),
+              fillColor: WidgetStateProperty.resolveWith((states) {
+                if (checked) return AppColors.primary;
+                return AppColors.surface;
+              }),
+              checkColor: AppColors.surface,
+              side: const BorderSide(
+                color: AppColors.border,
+                width: AppDecorations.borderWidth,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ReminderTimeBox extends StatelessWidget {
+  const _ReminderTimeBox({
+    required this.time,
+    required this.onTap,
+  });
+
+  final String time;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 44,
+      width: double.infinity,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(AppDecorations.radius),
+            border: Border.all(
+              color: AppColors.border,
+              width: AppDecorations.borderWidth,
+            ),
+            boxShadow: const [
+              BoxShadow(
+                color: AppColors.border,
+                offset: AppDecorations.shadowOffset,
+                blurRadius: 0,
+              ),
+            ],
+          ),
+          alignment: Alignment.centerLeft,
+          child: Text(
+            time,
+            style: const TextStyle(
+              fontWeight: FontWeight.w700,
+              color: AppColors.border,
             ),
           ),
         ),

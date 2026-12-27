@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:convert';
 
 import 'package:sukutumbuh_mobile/core/offline/connectivity_gateway.dart';
+import 'package:sukutumbuh_mobile/features/reminders/data/reminder_notification_gateway.dart';
 import 'package:sukutumbuh_mobile/core/offline/offline_store.dart';
 import 'package:sukutumbuh_mobile/features/auth/data/auth_gateway.dart';
 import 'package:sukutumbuh_mobile/features/home/data/profile_api.dart';
@@ -1448,5 +1449,71 @@ class FakeSavingsApi implements SavingsApi {
     }
     list.removeAt(index);
     _idOwner.remove(id);
+  }
+}
+
+
+class FakeReminderNotificationGateway implements ReminderNotificationGateway {
+  FakeReminderNotificationGateway({
+    ReminderPermissionStatus initialStatus = ReminderPermissionStatus.granted,
+    this.nextRequestStatus,
+    this.launchPayload,
+  }) : permissionStatus = initialStatus;
+
+  ReminderPermissionStatus permissionStatus;
+  ReminderPermissionStatus? nextRequestStatus;
+  String? launchPayload;
+
+  bool initializeCalled = false;
+  final List<String> calls = [];
+  final List<DailyReminderRequest> scheduled = [];
+  void Function(ReminderTapEvent event)? onTap;
+
+  @override
+  Future<void> initialize({
+    required void Function(ReminderTapEvent event) onTap,
+  }) async {
+    initializeCalled = true;
+    this.onTap = onTap;
+    calls.add('initialize');
+  }
+
+  @override
+  Future<ReminderPermissionStatus> getPermissionStatus() async {
+    calls.add('getPermissionStatus');
+    return permissionStatus;
+  }
+
+  @override
+  Future<ReminderPermissionStatus> requestPermission() async {
+    calls.add('requestPermission');
+    permissionStatus = nextRequestStatus ?? ReminderPermissionStatus.granted;
+    nextRequestStatus = null;
+    return permissionStatus;
+  }
+
+  @override
+  Future<void> scheduleDaily(DailyReminderRequest request) async {
+    calls.add('scheduleDaily:${request.id}:${request.hour}:${request.minute}:${request.body}');
+    scheduled.removeWhere((item) => item.id == request.id);
+    scheduled.add(request);
+  }
+
+  @override
+  Future<void> cancel(int id) async {
+    calls.add('cancel:$id');
+    scheduled.removeWhere((item) => item.id == id);
+  }
+
+  @override
+  Future<void> cancelAll() async {
+    calls.add('cancelAll');
+    scheduled.clear();
+  }
+
+  @override
+  Future<String?> getLaunchPayload() async {
+    calls.add('getLaunchPayload');
+    return launchPayload;
   }
 }

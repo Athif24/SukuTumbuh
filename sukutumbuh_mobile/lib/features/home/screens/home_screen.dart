@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -6,6 +8,7 @@ import '../../../core/offline/offline_providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../../shared/widgets/app_card.dart';
+import '../../reminders/providers/reminder_providers.dart';
 import '../../auth/screens/login_screen.dart';
 import '../../transactions/providers/offline_sync_controller.dart';
 import '../../transactions/providers/transactions_providers.dart';
@@ -29,6 +32,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ref.read(profileControllerProvider.notifier).load();
         ref.read(transactionSummaryControllerProvider.notifier).load();
         ref.read(recentTransactionsControllerProvider.notifier).load();
+        unawaited(
+          ref
+              .read(reminderControllerProvider.notifier)
+              .maybePromptPermissionOnFirstHomeEntry(),
+        );
       }
     });
   }

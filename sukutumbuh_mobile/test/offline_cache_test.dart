@@ -184,6 +184,8 @@ void main() {
     await tester.tap(find.byTooltip('Profil'));
     await settle(tester);
     expect(location(tester), '/profile');
+    await tester.ensureVisible(find.widgetWithText(AppButton, 'Keluar'));
+    await tester.pump();
     await tester.tap(find.widgetWithText(AppButton, 'Keluar'));
     await settle(tester);
     expect(location(tester), '/login');

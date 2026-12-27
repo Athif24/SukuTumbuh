@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sukutumbuh_mobile/core/offline/offline_providers.dart';
 import 'package:sukutumbuh_mobile/features/auth/providers/auth_providers.dart';
+import 'package:sukutumbuh_mobile/features/reminders/providers/reminder_providers.dart';
 import 'package:sukutumbuh_mobile/main.dart';
 
 import 'fakes.dart';
@@ -15,10 +16,14 @@ Widget buildTestApp(
   FakeOfflineStore? offlineStore,
   FakeConnectivityGateway? connectivity,
   FakeSavingsApi? savingsApi,
+  FakeReminderNotificationGateway? reminderGateway,
 ]) {
   return ProviderScope(
     overrides: [
       authGatewayProvider.overrideWithValue(auth),
+      reminderNotificationGatewayProvider.overrideWithValue(
+        reminderGateway ?? FakeReminderNotificationGateway(),
+      ),
       profileApiProvider.overrideWithValue(api),
       transactionsApiProvider.overrideWithValue(
         transactionsApi ?? FakeTransactionsApi(auth),
