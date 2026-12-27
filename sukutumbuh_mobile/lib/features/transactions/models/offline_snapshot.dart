@@ -37,6 +37,7 @@ class OfflineSnapshot {
           'summary': <String, dynamic>{
             'totalIncome': summary!.totalIncome,
             'totalExpense': summary!.totalExpense,
+            'totalSavings': summary!.totalSavings,
             'balance': summary!.balance,
           },
         if (recent != null)
@@ -62,10 +63,22 @@ class OfflineSnapshot {
     final rawSavingsTargets = json['savingsTargets'] as List<dynamic>?;
     final rawSavingsPages =
         json['savingsEntryFirstPages'] as Map<String, dynamic>?;
+    // Cache lama tidak menyimpan totalSavings. Karena balance di cache
+    // berasal dari server (income - expense - totalSavings), nilainya bisa
+    // diturunkan kembali agar tabungan & saldo tersedia tidak bergeser.
+    TransactionSummary? summary;
+    if (rawSummary != null) {
+      final parsed = Map<String, dynamic>.from(rawSummary);
+      if (!parsed.containsKey('totalSavings')) {
+        final income = (parsed['totalIncome'] as num).toInt();
+        final expense = (parsed['totalExpense'] as num).toInt();
+        final balance = (parsed['balance'] as num).toInt();
+        parsed['totalSavings'] = income - expense - balance;
+      }
+      summary = TransactionSummary.fromJson(parsed);
+    }
     return OfflineSnapshot(
-      summary: rawSummary == null
-          ? null
-          : TransactionSummary.fromJson(rawSummary),
+      summary: summary,
       recent: rawRecent
           ?.map((e) => TransactionItem.fromJson(e as Map<String, dynamic>))
           .toList(),
