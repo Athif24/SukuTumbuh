@@ -587,4 +587,81 @@ void main() {
     expect(overlay.value.statusBarBrightness, Brightness.light);
     expect(AppTheme.light.scaffoldBackgroundColor, AppColors.background);
   });
+
+  Future<void> checkSplitLayout(WidgetTester tester, Size size) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.physicalSize = const Size(800, 600);
+      tester.view.devicePixelRatio = 1.0;
+    });
+
+    await seedHomeTransactions(12);
+    await auth.signInAs('uid-1', name: 'Andi');
+    await pumpApp(tester);
+
+    expect(
+      tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)).child,
+      isA<Column>(),
+    );
+    final saldoRect = tester.getRect(find.text('Saldo tersedia'));
+    final catatanRect = tester.getRect(find.text('Catatan terbaru'));
+
+    await tester.drag(find.byType(ListView).last, const Offset(0, -1600));
+    await settle(tester);
+    final scrollable = tester.state<ScrollableState>(
+      find.byType(Scrollable, skipOffstage: false).last,
+    );
+    expect(scrollable.position.pixels, greaterThan(0));
+    expect(tester.getRect(find.text('Saldo tersedia')), saldoRect);
+    expect(tester.getRect(find.text('Catatan terbaru')), catatanRect);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Profil'));
+    await savings.settleRoute(tester);
+
+    final nameRect = tester.getRect(find.text('Andi'));
+    final emailRect = tester.getRect(find.text('uid-1@example.com'));
+    final ubahNama = tester.getRect(
+      find.widgetWithText(OutlinedButton, 'Ubah nama'),
+    );
+    expect(ubahNama.left, greaterThan(nameRect.right));
+    expect(ubahNama.left, greaterThan(emailRect.right));
+    expect(ubahNama.top, lessThan(emailRect.bottom));
+    expect(ubahNama.height, greaterThanOrEqualTo(48));
+    expect(tester.takeException(), isNull);
+  }
+
+  testWidgets('393x800: Beranda daftar scroll dengan kartu diam, '
+      'Ubah nama sejajar dengan nama', (tester) async {
+    await checkSplitLayout(tester, const Size(393, 800));
+  });
+
+  testWidgets('360x800: Beranda daftar scroll dengan kartu diam, '
+      'Ubah nama sejajar dengan nama', (tester) async {
+    await checkSplitLayout(tester, const Size(360, 800));
+  });
+
+  testWidgets('Beranda: tarik 30px pada kartu Saldo tidak refresh, '
+      'tarik 120px memicu refresh', (tester) async {
+    tester.view.physicalSize = const Size(400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.physicalSize = const Size(800, 600);
+      tester.view.devicePixelRatio = 1.0;
+    });
+
+    await seedHomeTransactions(12);
+    await auth.signInAs('uid-1', name: 'Andi');
+    await pumpApp(tester);
+
+    final before = summaryCalls();
+    final saldoCenter = tester.getCenter(find.text('Saldo tersedia'));
+    await pullDown(tester, saldoCenter, steps: 3, step: 10);
+    expect(summaryCalls(), before);
+
+    await pullDown(tester, saldoCenter, steps: 4, step: 30);
+    expect(summaryCalls(), before + 1);
+    expect(tester.takeException(), isNull);
+  });
 }

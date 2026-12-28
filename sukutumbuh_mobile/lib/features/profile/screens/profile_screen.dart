@@ -287,8 +287,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     AppCard(
                       child: LayoutBuilder(
                         builder: (context, constraints) {
-                          final stacked = constraints.maxWidth < 340 ||
-                              MediaQuery.textScalerOf(context).scale(1) > 1.1;
+                          final stacked = constraints.maxWidth < 260 ||
+                              MediaQuery.textScalerOf(context).scale(1) > 1.15;
                           final action = HardShadow(
                             child: OutlinedButton(
                               style: OutlinedButton.styleFrom(

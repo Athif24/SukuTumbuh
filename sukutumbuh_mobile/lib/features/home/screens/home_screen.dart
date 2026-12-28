@@ -345,8 +345,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               builder: (context, constraints) {
                 final remaining =
                     constraints.maxHeight - (_fixedHeight ?? 0) - 4;
-                if (constraints.maxHeight < 520 ||
-                    (_fixedHeight != null && remaining < 200)) {
+                if (constraints.maxHeight < 480 ||
+                    (_fixedHeight != null && remaining < 120)) {
                   return RefreshIndicator(
                     key: _refreshIndicatorKey,
                     onRefresh: _refresh,
@@ -381,7 +381,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             return;
                           }
                           _fixedDragAccum += details.delta.dy;
-                          if (_fixedDragAccum >= 12) {
+                          if (_fixedDragAccum >= 80) {
                             _refreshIndicatorKey.currentState?.show();
                           }
                         },
