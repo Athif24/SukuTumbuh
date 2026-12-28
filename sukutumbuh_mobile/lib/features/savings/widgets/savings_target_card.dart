@@ -28,7 +28,8 @@ class SavingsTargetCard extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(AppDecorations.radius),
       child: AppCard(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(12),
+        color: AppColors.goldLight,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -37,7 +38,9 @@ class SavingsTargetCard extends StatelessWidget {
                 Expanded(
                   child: Text(
                     target.name,
-                    style: Theme.of(context).textTheme.titleLarge,
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          color: AppColors.border,
+                        ),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -48,7 +51,7 @@ class SavingsTargetCard extends StatelessWidget {
                   style: const TextStyle(
                     fontFamily: AppFonts.title,
                     fontSize: 11,
-                    color: AppColors.primary,
+                    color: AppColors.border,
                     height: 1.6,
                   ),
                 ),
@@ -58,9 +61,9 @@ class SavingsTargetCard extends StatelessWidget {
             ClipRRect(
               borderRadius: BorderRadius.circular(2),
               child: Container(
-                height: 12,
+                height: 16,
                 decoration: BoxDecoration(
-                  color: AppColors.goldLight,
+                  color: AppColors.surface,
                   border: Border.all(
                     color: AppColors.border,
                     width: AppDecorations.borderWidth,
@@ -70,7 +73,7 @@ class SavingsTargetCard extends StatelessWidget {
                   alignment: Alignment.centerLeft,
                   child: FractionallySizedBox(
                     widthFactor: progress,
-                    child: Container(color: AppColors.primary),
+                    child: Container(color: AppColors.gold),
                   ),
                 ),
               ),

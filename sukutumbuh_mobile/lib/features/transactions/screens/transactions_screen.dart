@@ -5,6 +5,8 @@ import 'package:go_router/go_router.dart';
 import '../../../core/offline/offline_providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../shared/widgets/app_card.dart';
+import '../../../shared/widgets/app_top_bar.dart';
+import '../../../shared/widgets/hard_shadow.dart';
 import '../../auth/screens/login_screen.dart';
 import '../models/queued_transaction.dart';
 import '../models/transaction.dart';
@@ -130,13 +132,15 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
             onPressed: () => Navigator.of(dialogContext).pop(false),
             child: const Text('Batal'),
           ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.error,
-              foregroundColor: Colors.white,
+          HardShadow(
+            child: FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.error,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Hapus'),
             ),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Hapus'),
           ),
         ],
       ),
@@ -173,9 +177,17 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (offlineStatus.isOffline) ...[
+          const AppTopBar(title: 'Riwayat'),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: _FilterBar(
+              selected: filter,
+              onSelected: _setFilter,
+            ),
+          ),
+          if (offlineStatus.isOffline)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: AppCard(
                 color: AppColors.goldLight,
                 padding: const EdgeInsets.all(12),
@@ -188,23 +200,6 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                 ),
               ),
             ),
-          ],
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-            child: Text(
-              'Riwayat',
-              style: Theme.of(context).textTheme.headlineLarge,
-              textAlign: TextAlign.center,
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: _FilterBar(
-              selected: filter,
-              onSelected: _setFilter,
-            ),
-          ),
-          const SizedBox(height: 8),
           Expanded(
             child: RefreshIndicator(
               onRefresh: _refresh,
@@ -244,9 +239,11 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
               children: [
                 ErrorBanner(message: mapTransactionError(state.error!)),
                 const SizedBox(height: 12),
-                OutlinedButton(
-                  onPressed: _refresh,
-                  child: const Text('Coba Lagi'),
+                HardShadow(
+                  child: OutlinedButton(
+                    onPressed: _refresh,
+                    child: const Text('Coba Lagi'),
+                  ),
                 ),
               ],
             ),
@@ -288,7 +285,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       itemCount: state.items.length + (state.isLoadingMore ? 1 : 0),
-      separatorBuilder: (context, index) => const Divider(height: 1),
+      separatorBuilder: (context, index) => const SizedBox(height: 12),
       itemBuilder: (context, index) {
         if (index >= state.items.length) {
           return const Padding(
@@ -297,11 +294,14 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
           );
         }
         final tx = state.items[index];
-        return TransactionTile(
-          transaction: tx,
-          onTap: () => _onItemTap(tx),
-          queueStatus: queued[tx.id]?.status,
-          failureReason: queued[tx.id]?.failureReason,
+        return AppCard(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+          child: TransactionTile(
+            transaction: tx,
+            onTap: () => _onItemTap(tx),
+            queueStatus: queued[tx.id]?.status,
+            failureReason: queued[tx.id]?.failureReason,
+          ),
         );
       },
     );
@@ -327,23 +327,25 @@ class _FilterBar extends StatelessWidget {
         return Expanded(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: InkWell(
-              onTap: () => onSelected(filter),
-              borderRadius: BorderRadius.circular(AppDecorations.radius),
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                decoration: BoxDecoration(
-                  color: isSelected ? color : AppColors.surface,
-                  borderRadius: BorderRadius.circular(AppDecorations.radius),
-                  border: Border.all(color: AppColors.border, width: 2),
-                ),
-                child: Text(
-                  filter.label,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: isSelected ? Colors.white : AppColors.border,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 12,
+            child: HardShadow(
+              child: InkWell(
+                onTap: () => onSelected(filter),
+                borderRadius: BorderRadius.circular(AppDecorations.radius),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  decoration: BoxDecoration(
+                    color: isSelected ? color : AppColors.surface,
+                    borderRadius: BorderRadius.circular(AppDecorations.radius),
+                    border: Border.all(color: AppColors.border, width: 2),
+                  ),
+                  child: Text(
+                    filter.label,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: isSelected ? Colors.white : AppColors.border,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 12,
+                    ),
                   ),
                 ),
               ),

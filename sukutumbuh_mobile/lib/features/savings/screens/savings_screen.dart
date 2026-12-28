@@ -6,6 +6,7 @@ import '../../../core/offline/offline_providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../shared/widgets/app_button.dart';
 import '../../../shared/widgets/app_card.dart';
+import '../../../shared/widgets/hard_shadow.dart';
 import '../../auth/screens/login_screen.dart';
 import '../../transactions/models/queued_transaction.dart';
 import '../../transactions/providers/offline_sync_controller.dart';
@@ -114,9 +115,11 @@ class _SavingsScreenState extends ConsumerState<SavingsScreen> {
             if (state.error != null && state.targets.isEmpty) ...[
               ErrorBanner(message: savingsErrorMessage(state.error)),
               const SizedBox(height: 12),
-              OutlinedButton(
-                onPressed: _refresh,
-                child: const Text('Coba Lagi'),
+              HardShadow(
+                child: OutlinedButton(
+                  onPressed: _refresh,
+                  child: const Text('Coba Lagi'),
+                ),
               ),
               const SizedBox(height: 12),
             ],

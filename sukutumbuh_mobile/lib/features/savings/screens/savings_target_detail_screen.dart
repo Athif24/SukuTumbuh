@@ -6,6 +6,8 @@ import '../../../core/offline/offline_providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../shared/widgets/app_button.dart';
 import '../../../shared/widgets/app_card.dart';
+import '../../../shared/widgets/app_top_bar.dart';
+import '../../../shared/widgets/hard_shadow.dart';
 import '../../auth/screens/login_screen.dart';
 import '../../transactions/models/queued_transaction.dart';
 import '../models/savings_entry.dart';
@@ -53,13 +55,15 @@ class _SavingsTargetDetailScreenState
     if (!_scrollController.hasClients) return;
     final position = _scrollController.position;
     if (position.pixels >= position.maxScrollExtent - 200) {
-      ref.read(savingsViewControllerProvider.notifier)
+      ref
+          .read(savingsViewControllerProvider.notifier)
           .loadMoreEntries(widget.targetId);
     }
   }
 
   Future<void> _refresh() async {
-    await ref.read(savingsViewControllerProvider.notifier)
+    await ref
+        .read(savingsViewControllerProvider.notifier)
         .loadEntries(widget.targetId, force: true);
   }
 
@@ -89,8 +93,10 @@ class _SavingsTargetDetailScreenState
               ),
               const SizedBox(height: 12),
               ListTile(
-                leading: const Icon(Icons.delete_outline,
-                    color: AppColors.error),
+                leading: const Icon(
+                  Icons.delete_outline,
+                  color: AppColors.error,
+                ),
                 title: const Text(
                   'Hapus',
                   style: TextStyle(color: AppColors.error),
@@ -115,7 +121,7 @@ class _SavingsTargetDetailScreenState
           entry.queueItem?.status == QueueStatus.failed
               ? 'Entri gagal ini akan dibuang dari antrean.'
               : '${entry.type.label} ${formatRupiah(entry.amount)} akan dihapus. '
-                  'Tindakan ini tidak dapat dibatalkan.',
+                    'Tindakan ini tidak dapat dibatalkan.',
         ),
         actions: [
           TextButton(
@@ -143,14 +149,14 @@ class _SavingsTargetDetailScreenState
         await controller.deleteEntry(entry.id);
       }
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Entri berhasil dihapus')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Entri berhasil dihapus')));
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(savingsErrorMessage(error))),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(savingsErrorMessage(error))));
     }
   }
 
@@ -193,9 +199,9 @@ class _SavingsTargetDetailScreenState
       context.pop(true);
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(savingsErrorMessage(error))),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(savingsErrorMessage(error))));
     }
   }
 
@@ -205,188 +211,215 @@ class _SavingsTargetDetailScreenState
     final target = viewState.targets
         .where((e) => e.id == widget.targetId)
         .firstOrNull;
-    final entriesState = viewState.entriesByTarget[widget.targetId] ??
+    final entriesState =
+        viewState.entriesByTarget[widget.targetId] ??
         const SavingsEntriesState();
     final notice = ref.watch(savingsSyncNoticeProvider);
-    final canEditTarget = target != null &&
+    final canEditTarget =
+        target != null &&
         (!target.isQueuedTarget ||
             (target.queueStatus != QueueStatus.sending &&
                 target.queueStatus != QueueStatus.failed &&
                 target.queueStatus != QueueStatus.pendingDelete));
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(target?.name ?? 'Detail Target'),
-        actions: [
-          if (target != null)
-            IconButton(
-              onPressed: () => _confirmDeleteTarget(target),
-              icon: const Icon(Icons.delete_outline),
-              tooltip: 'Hapus target',
+      backgroundColor: AppColors.background,
+      body: SafeArea(
+        child: Column(
+          children: [
+            AppTopBar(
+              title: target?.name ?? 'Detail Target',
+              showBack: true,
+              onBack: () => context.pop(),
+              action: target != null
+                  ? IconButton(
+                      onPressed: () => _confirmDeleteTarget(target),
+                      icon: const Icon(Icons.delete_outline),
+                      tooltip: 'Hapus target',
+                    )
+                  : null,
             ),
-        ],
-      ),
-      body: target == null
-          ? SafeArea(
-              child: Center(
-                child: viewState.hasLoaded || viewState.error != null
-                    ? const Text('Target tidak ditemukan')
-                    : const CircularProgressIndicator(),
-              ),
-            )
-          : SafeArea(
-              child: RefreshIndicator(
-                onRefresh: _refresh,
-                child: ListView(
-                  controller: _scrollController,
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-                  children: [
-                    if (notice != null) ...[
-                      ErrorBanner(message: notice),
-                      TextButton(
-                        onPressed: () =>
-                            ref.read(savingsSyncNoticeProvider.notifier).clear(),
-                        child: const Text('Tutup pesan'),
-                      ),
-                      const SizedBox(height: 8),
-                    ],
-                    _TargetSummaryCard(target: target),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: AppButton(
-                            label: 'Setor',
-                            icon: Icons.add,
-                            onPressed: () => context.push(
-                              '/savings/entries/new',
-                              extra: SavingsEntryFormArgs(
-                                target: target,
-                                type: SavingsEntryType.deposit,
-                              ),
+            Expanded(
+              child: target == null
+                  ? Center(
+                      child: viewState.hasLoaded || viewState.error != null
+                          ? const Text('Target tidak ditemukan')
+                          : const CircularProgressIndicator(),
+                    )
+                  : RefreshIndicator(
+                      onRefresh: _refresh,
+                      child: ListView(
+                        controller: _scrollController,
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                        children: [
+                          if (notice != null) ...[
+                            ErrorBanner(message: notice),
+                            TextButton(
+                              onPressed: () => ref
+                                  .read(savingsSyncNoticeProvider.notifier)
+                                  .clear(),
+                              child: const Text('Tutup pesan'),
                             ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: AppButton(
-                            label: 'Tarik',
-                            icon: Icons.remove,
-                            backgroundColor: AppColors.gold,
-                            onPressed: () => context.push(
-                              '/savings/entries/new',
-                              extra: SavingsEntryFormArgs(
-                                target: target,
-                                type: SavingsEntryType.withdraw,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (canEditTarget) ...[
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: TextButton(
-                          onPressed: () => context.push(
-                            '/savings/targets/edit',
-                            extra: target,
-                          ),
-                          child: const Text('Ubah target'),
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 16),
-                    Text(
-                      'Riwayat',
-                      style: Theme.of(context).textTheme.headlineLarge,
-                    ),
-                    const SizedBox(height: 8),
-                    if (entriesState.isLoading &&
-                        entriesState.items.isEmpty) ...[
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 24),
-                        child: Center(child: CircularProgressIndicator()),
-                      ),
-                    ] else if (entriesState.error != null &&
-                        entriesState.items.isEmpty) ...[
-                      AppCard(
-                        child: Column(
-                          children: [
-                            ErrorBanner(
-                              message: savingsErrorMessage(entriesState.error),
-                            ),
-                            const SizedBox(height: 12),
-                            OutlinedButton(
-                              onPressed: _refresh,
-                              child: const Text('Coba Lagi'),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ] else if (entriesState.items.isEmpty) ...[
-                      AppCard(
-                        child: Column(
-                          children: [
-                            const Icon(Icons.history,
-                                size: 40, color: AppColors.border),
                             const SizedBox(height: 8),
-                            Text(
-                              entriesState.needsOnlineForMore
-                                  ? 'Riwayat belum dimuat. Periksa koneksi internet.'
-                                  : 'Belum ada setoran atau penarikan.',
-                              textAlign: TextAlign.center,
-                            ),
                           ],
-                        ),
-                      ),
-                    ] else ...[
-                      AppCard(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 4,
-                        ),
-                        child: Column(
-                          children: [
-                            for (int i = 0; i < entriesState.items.length; i++) ...[
-                              if (i > 0) const Divider(height: 1),
-                              SavingsEntryTile(
-                                entry: entriesState.items[i],
-                                onTap: () =>
-                                    _onEntryTap(entriesState.items[i]),
+                          _TargetSummaryCard(target: target),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: AppButton(
+                                  label: 'Setor',
+                                  icon: Icons.add,
+                                  onPressed: () => context.push(
+                                    '/savings/entries/new',
+                                    extra: SavingsEntryFormArgs(
+                                      target: target,
+                                      type: SavingsEntryType.deposit,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: AppButton(
+                                  label: 'Tarik',
+                                  icon: Icons.remove,
+                                  backgroundColor: AppColors.gold,
+                                  onPressed: () => context.push(
+                                    '/savings/entries/new',
+                                    extra: SavingsEntryFormArgs(
+                                      target: target,
+                                      type: SavingsEntryType.withdraw,
+                                    ),
+                                  ),
+                                ),
                               ),
                             ],
-                          ],
-                        ),
-                      ),
-                      if (entriesState.needsOnlineForMore) ...[
-                        const SizedBox(height: 8),
-                        const Text(
-                          'Halaman berikutnya memerlukan koneksi internet.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: AppColors.border,
-                            fontSize: 12,
                           ),
-                        ),
-                      ],
-                      if (entriesState.hasMore) ...[
-                        const SizedBox(height: 12),
-                        entriesState.isLoadingMore
-                            ? const Center(child: CircularProgressIndicator())
-                            : OutlinedButton(
-                                onPressed: () => ref
-                                    .read(savingsViewControllerProvider.notifier)
-                                    .loadMoreEntries(widget.targetId),
-                                child: const Text('Muat lebih banyak'),
+                          if (canEditTarget) ...[
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton(
+                                onPressed: () => context.push(
+                                  '/savings/targets/edit',
+                                  extra: target,
+                                ),
+                                child: const Text('Ubah target'),
                               ),
-                      ],
-                    ],
-                  ],
-                ),
-              ),
+                            ),
+                          ],
+                          const SizedBox(height: 16),
+                          Text(
+                            'Riwayat',
+                            style: Theme.of(context).textTheme.headlineLarge,
+                          ),
+                          const SizedBox(height: 8),
+                          if (entriesState.isLoading &&
+                              entriesState.items.isEmpty) ...[
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 24),
+                              child: Center(child: CircularProgressIndicator()),
+                            ),
+                          ] else if (entriesState.error != null &&
+                              entriesState.items.isEmpty) ...[
+                            AppCard(
+                              child: Column(
+                                children: [
+                                  ErrorBanner(
+                                    message: savingsErrorMessage(
+                                      entriesState.error,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  HardShadow(
+                                    child: OutlinedButton(
+                                      onPressed: _refresh,
+                                      child: const Text('Coba Lagi'),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ] else if (entriesState.items.isEmpty) ...[
+                            AppCard(
+                              child: Column(
+                                children: [
+                                  const Icon(
+                                    Icons.history,
+                                    size: 40,
+                                    color: AppColors.border,
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    entriesState.needsOnlineForMore
+                                        ? 'Riwayat belum dimuat. Periksa koneksi internet.'
+                                        : 'Belum ada setoran atau penarikan.',
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ] else ...[
+                            AppCard(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 4,
+                              ),
+                              child: Column(
+                                children: [
+                                  for (
+                                    int i = 0;
+                                    i < entriesState.items.length;
+                                    i++
+                                  ) ...[
+                                    if (i > 0) const Divider(height: 1),
+                                    SavingsEntryTile(
+                                      entry: entriesState.items[i],
+                                      onTap: () =>
+                                          _onEntryTap(entriesState.items[i]),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            if (entriesState.needsOnlineForMore) ...[
+                              const SizedBox(height: 8),
+                              const Text(
+                                'Halaman berikutnya memerlukan koneksi internet.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: AppColors.border,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                            if (entriesState.hasMore) ...[
+                              const SizedBox(height: 12),
+                              entriesState.isLoadingMore
+                                  ? const Center(
+                                      child: CircularProgressIndicator(),
+                                    )
+                                  : HardShadow(
+                                      child: OutlinedButton(
+                                        onPressed: () => ref
+                                            .read(
+                                              savingsViewControllerProvider
+                                                  .notifier,
+                                            )
+                                            .loadMoreEntries(widget.targetId),
+                                        child: const Text('Muat lebih banyak'),
+                                      ),
+                                    ),
+                            ],
+                          ],
+                        ],
+                      ),
+                    ),
             ),
+          ],
+        ),
+      ),
     );
   }
 }

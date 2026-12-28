@@ -6,6 +6,8 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../../core/utils/date_formatter.dart';
 import '../../../shared/widgets/app_card.dart';
+import '../../../shared/widgets/app_top_bar.dart';
+import '../../../shared/widgets/hard_shadow.dart';
 import '../../auth/screens/login_screen.dart';
 import '../../transactions/utils/transaction_error_messages.dart';
 import '../models/transaction_statistics.dart';
@@ -43,85 +45,26 @@ class _StatisticsScreenState extends ConsumerState<StatisticsScreen> {
     final canGoNext = state.selectedMonth != currentMonth &&
         shiftMonth(state.selectedMonth, 1).compareTo(currentMonth) <= 0;
 
-    return SafeArea(
-      child: RefreshIndicator(
-        onRefresh: _refresh,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-          children: [
-            Row(
-              children: [
-                Image.asset(
-                  'assets/images/logo-sukutumbuh.png',
-                  height: 40,
-                  width: 40,
-                  errorBuilder: (context, error, stackTrace) => const Icon(
-                    Icons.eco,
-                    size: 36,
-                    color: AppColors.primary,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Statistik',
-                    style: Theme.of(context).textTheme.titleLarge,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            if (offlineStatus.isOffline) ...[
-              AppCard(
-                color: AppColors.goldLight,
-                padding: const EdgeInsets.all(12),
-                child: const Text(
-                  'Offline, data terakhir',
-                  style: TextStyle(
-                    color: AppColors.border,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-            ],
+    final body = RefreshIndicator(
+      onRefresh: _refresh,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+        children: [
+          if (offlineStatus.isOffline) ...[
             AppCard(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-              child: Row(
-                children: [
-                  IconButton(
-                    key: const Key('statistics-prev-month'),
-                    onPressed: () => controller.previousMonth(),
-                    icon: const Icon(Icons.chevron_left),
-                    color: AppColors.border,
-                    tooltip: 'Bulan sebelumnya',
-                  ),
-                  Expanded(
-                    child: Text(
-                      formatMonthYearId(state.selectedMonth),
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                  ),
-                  IconButton(
-                    key: const Key('statistics-next-month'),
-                    onPressed: canGoNext ? () => controller.nextMonth() : null,
-                    icon: const Icon(Icons.chevron_right),
-                    color: AppColors.border,
-                    tooltip: 'Bulan berikutnya',
-                  ),
-                ],
+              color: AppColors.goldLight,
+              padding: const EdgeInsets.all(12),
+              child: const Text(
+                'Offline, data terakhir',
+                style: TextStyle(
+                  color: AppColors.border,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
             const SizedBox(height: 12),
-            _ModeTabs(
-              selected: state.mode,
-              onSelected: controller.setMode,
-            ),
-            const SizedBox(height: 12),
+          ],
             if (state.isLoading && !state.hasLoaded) ...[
               const SizedBox(height: 80),
               const Center(child: CircularProgressIndicator()),
@@ -222,6 +165,55 @@ class _StatisticsScreenState extends ConsumerState<StatisticsScreen> {
             ],
           ],
         ),
+      );
+
+    return SafeArea(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const AppTopBar(title: 'Statistik'),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: AppCard(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              child: Row(
+                children: [
+                  IconButton(
+                    key: const Key('statistics-prev-month'),
+                    onPressed: () => controller.previousMonth(),
+                    icon: const Icon(Icons.chevron_left),
+                    color: AppColors.border,
+                    tooltip: 'Bulan sebelumnya',
+                  ),
+                  Expanded(
+                    child: Text(
+                      formatMonthYearId(state.selectedMonth),
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.titleLarge,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  IconButton(
+                    key: const Key('statistics-next-month'),
+                    onPressed: canGoNext ? () => controller.nextMonth() : null,
+                    icon: const Icon(Icons.chevron_right),
+                    color: AppColors.border,
+                    tooltip: 'Bulan berikutnya',
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: _ModeTabs(
+              selected: state.mode,
+              onSelected: controller.setMode,
+            ),
+          ),
+          Expanded(child: body),
+        ],
       ),
     );
   }
@@ -245,14 +237,15 @@ class _ModeTabs extends StatelessWidget {
         return Expanded(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: InkWell(
-              key: Key(option.label),
-              onTap: () => onSelected(option.mode),
+            child: HardShadow(
+              child: InkWell(
+                key: Key(option.label),
+                onTap: () => onSelected(option.mode),
               borderRadius: BorderRadius.circular(AppDecorations.radius),
               child: Container(
                 padding: const EdgeInsets.symmetric(vertical: 10),
                 decoration: BoxDecoration(
-                  color: isSelected ? AppColors.primary : AppColors.surface,
+                  color: isSelected ? AppColors.border : AppColors.surface,
                   borderRadius: BorderRadius.circular(AppDecorations.radius),
                   border: Border.all(
                     color: AppColors.border,
@@ -268,6 +261,7 @@ class _ModeTabs extends StatelessWidget {
                     fontSize: 12,
                   ),
                 ),
+              ),
               ),
             ),
           ),
