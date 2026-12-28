@@ -285,43 +285,68 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     const SizedBox(height: 12),
                   ] else
                     AppCard(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            nameLabel,
-                            style: const TextStyle(
-                              color: AppColors.border,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 16,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            email ?? '-',
-                            style: const TextStyle(color: AppColors.border),
-                          ),
-                          const SizedBox(height: 12),
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: HardShadow(
-                              child: OutlinedButton(
-                                style: OutlinedButton.styleFrom(
-                                  minimumSize: const Size(0, 48),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 8,
-                                  ),
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final stacked = constraints.maxWidth < 340 ||
+                              MediaQuery.textScalerOf(context).scale(1) > 1.1;
+                          final action = HardShadow(
+                            child: OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size(0, 48),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 8,
                                 ),
-                                onPressed: () => _showEditNameDialog(displayName),
-                                child: const Text('Ubah nama'),
                               ),
+                              onPressed: () => _showEditNameDialog(displayName),
+                              child: const Text('Ubah nama'),
                             ),
-                          ),
-                        ],
+                          );
+                          final identity = Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                nameLabel,
+                                style: const TextStyle(
+                                  color: AppColors.border,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 16,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                email ?? '-',
+                                style: const TextStyle(color: AppColors.border),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                          );
+                          if (stacked) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                identity,
+                                const SizedBox(height: 12),
+                                action,
+                              ],
+                            );
+                          }
+                          return Row(
+                            children: [
+                              Expanded(child: identity),
+                              const SizedBox(width: 12),
+                              action,
+                            ],
+                          );
+                        },
                       ),
                     ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 16),
                   _DailyReminderSection(
                     state: reminderState,
                     onToggleExpense: (enabled) => ref
@@ -373,7 +398,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   ),
                   const SizedBox(height: 12),
                   Align(
-                    alignment: Alignment.centerLeft,
+                    alignment: Alignment.center,
                     child: TextButton(
                       onPressed: email == null || _deleting || _signingOut
                           ? null
@@ -449,9 +474,9 @@ class _DailyReminderSection extends StatelessWidget {
             color: AppColors.border,
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 8),
         AppCard(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -481,7 +506,7 @@ class _DailyReminderSection extends StatelessWidget {
                   onPickExpenseTime,
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 8),
               _ReminderToggleRow(
                 label: 'Ingatkan catat pemasukan',
                 checked: granted && state.settings.incomeEnabled,
@@ -509,7 +534,7 @@ class _DailyReminderSection extends StatelessWidget {
                 ),
               ),
               if (!granted) ...[
-                const SizedBox(height: 14),
+                const SizedBox(height: 8),
                 const Text(
                   'Notifikasi belum diizinkan',
                   style: TextStyle(

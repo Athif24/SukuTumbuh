@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sukutumbuh_mobile/core/theme/app_colors.dart';
@@ -11,6 +12,7 @@ import 'package:sukutumbuh_mobile/features/savings/models/savings_target.dart';
 import 'package:sukutumbuh_mobile/features/statistics/models/transaction_statistics.dart';
 import 'package:sukutumbuh_mobile/features/statistics/providers/statistics_providers.dart';
 import 'package:sukutumbuh_mobile/features/statistics/utils/statistics_calculator.dart';
+import 'package:sukutumbuh_mobile/features/transactions/models/transaction.dart';
 import 'package:sukutumbuh_mobile/main.dart';
 import 'package:sukutumbuh_mobile/shared/widgets/app_button.dart';
 import 'package:sukutumbuh_mobile/shared/widgets/app_card.dart';
@@ -358,13 +360,15 @@ void main() {
     final container = ProviderScope.containerOf(
       tester.element(find.byType(SukuTumbuhApp)),
     );
-    expect(find.text('Rata-rata per pekan'), findsOneWidget);
+    expect(find.text('Per pekan'), findsOneWidget);
+    expect(find.text('Per bulan'), findsOneWidget);
     expect(find.text('Belum tersedia'), findsNothing);
 
     container.read(statisticsCacheRevisionProvider.notifier).bump();
     await tester.pump();
     expect(find.text('Belum tersedia'), findsNothing);
-    expect(find.text('Rata-rata per pekan'), findsOneWidget);
+    expect(find.text('Per pekan'), findsOneWidget);
+    expect(find.text('Per bulan'), findsOneWidget);
     await settle(tester);
 
     connectivity.setConnected(false);
@@ -386,5 +390,201 @@ void main() {
 
     final ubahNama = find.widgetWithText(OutlinedButton, 'Ubah nama');
     expect(tester.getRect(ubahNama).height, greaterThanOrEqualTo(48));
+  });
+
+  Future<void> pullDown(WidgetTester tester, Offset start,
+      {int steps = 6, double step = 90}) async {
+    final gesture = await tester.startGesture(start);
+    for (var i = 0; i < steps; i++) {
+      await gesture.moveBy(Offset(0, step));
+      await tester.pump();
+    }
+    await gesture.up();
+    await tester.pumpAndSettle();
+    await settle(tester);
+  }
+
+  int summaryCalls() => txApi.calls
+      .where((c) => c == 'GET /transactions/summary')
+      .length;
+
+  Future<void> seedHomeTransactions(int count) async {
+    txApi.seed('uid-1', [
+      for (var i = 0; i < count; i++)
+        TransactionItem(
+          id: 'tx-layout-$i',
+          type: TransactionType.income,
+          amount: 10000 + i,
+          description: 'Catatan $i',
+          date: '2026-12-28',
+          createdAt: DateTime(2026, 12, 28, 12, i),
+        ),
+    ]);
+  }
+
+  testWidgets('Beranda: daftar catatan scroll, kartu di atas tetap diam',
+      (tester) async {
+    tester.view.physicalSize = const Size(400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.physicalSize = const Size(800, 600);
+      tester.view.devicePixelRatio = 1.0;
+    });
+
+    await seedHomeTransactions(12);
+    await auth.signInAs('uid-1', name: 'Andi');
+    await pumpApp(tester);
+
+    final saldoRect = tester.getRect(find.text('Saldo tersedia'));
+    final catatanRect = tester.getRect(find.text('Catatan terbaru'));
+    expect(find.byType(RefreshIndicator), findsOneWidget);
+    expect(
+      tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)).child,
+      isA<Column>(),
+    );
+
+    await tester.drag(find.byType(ListView).last, const Offset(0, -1600));
+    await settle(tester);
+
+    final scrollable = tester.state<ScrollableState>(
+      find.byType(Scrollable, skipOffstage: false).last,
+    );
+    expect(scrollable.position.pixels, greaterThan(0));
+    expect(tester.getRect(find.text('Saldo tersedia')), saldoRect);
+    expect(tester.getRect(find.text('Catatan terbaru')), catatanRect);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Beranda: tarik dari kartu Saldo dan dari daftar memicu refresh '
+      'sekali, daftar tergulir tidak refresh', (tester) async {
+    tester.view.physicalSize = const Size(400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.physicalSize = const Size(800, 600);
+      tester.view.devicePixelRatio = 1.0;
+    });
+
+    await seedHomeTransactions(12);
+    await auth.signInAs('uid-1', name: 'Andi');
+    await pumpApp(tester);
+
+    final before = summaryCalls();
+    await pullDown(tester, tester.getCenter(find.text('Saldo tersedia')),
+        steps: 3, step: 40);
+    expect(summaryCalls(), before + 1);
+
+    await pullDown(tester, tester.getCenter(find.byType(ListView).last));
+    expect(summaryCalls(), before + 2);
+
+    await tester.drag(find.byType(ListView).last, const Offset(0, -900));
+    await settle(tester);
+    final scrolledCalls = summaryCalls();
+    await pullDown(tester, tester.getCenter(find.byType(ListView).last));
+    expect(summaryCalls(), scrolledCalls);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Beranda 320x480 + text scale 1.3 tanpa overflow '
+      'dan kartu rata-rata dua kolom', (tester) async {
+    tester.view.physicalSize = const Size(320, 480);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.physicalSize = const Size(800, 600);
+      tester.view.devicePixelRatio = 1.0;
+    });
+
+    final month = monthOfDate(DateFormatter.todayYmd());
+    final today = DateFormatter.todayYmd();
+    await store.saveCache(
+      'uid-1',
+      statisticsCacheKey(month),
+      jsonEncode(
+        reviewStats(
+          month: month,
+          today: today,
+          income: 999999999,
+          expense: 888888888,
+        ).toJson(),
+      ),
+    );
+    await seedHomeTransactions(4);
+    await auth.signInAs('uid-1', name: 'Andi');
+    await tester.pumpWidget(
+      MediaQuery(
+        data: MediaQueryData.fromView(tester.view)
+            .copyWith(textScaler: TextScaler.linear(1.3)),
+        child: buildTestApp(auth, api, txApi, store, connectivity, savingsApi),
+      ),
+    );
+    await settle(tester);
+
+    expect(find.text('Per pekan'), findsOneWidget);
+    expect(find.text('Per bulan'), findsOneWidget);
+    final averagesCard = find.ancestor(
+      of: find.text('Per pekan'),
+      matching: find.byType(AppCard),
+    );
+    expect(
+      find.descendant(
+        of: averagesCard,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is FittedBox && widget.fit == BoxFit.scaleDown,
+        ),
+      ),
+      findsNWidgets(4),
+    );
+    expect(tester.takeException(), isNull);
+    await scrollUntilFound(tester, find.text('Catatan 3'));
+    expect(find.text('Catatan 3'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Profil 320x480 + text scale 1.3 tanpa overflow, '
+      'tombol Ubah nama turun ke bawah email, Hapus akun di tengah',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 480);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.physicalSize = const Size(800, 600);
+      tester.view.devicePixelRatio = 1.0;
+    });
+
+    await auth.signInAs('uid-1', name: 'Andi');
+    await tester.pumpWidget(
+      MediaQuery(
+        data: MediaQueryData.fromView(tester.view)
+            .copyWith(textScaler: TextScaler.linear(1.3)),
+        child: buildTestApp(auth, api, txApi, store, connectivity, savingsApi),
+      ),
+    );
+    await settle(tester);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Profil'));
+    await savings.settleRoute(tester);
+
+    final ubahNama = tester.getRect(
+      find.widgetWithText(OutlinedButton, 'Ubah nama'),
+    );
+    final email = tester.getRect(find.text('uid-1@example.com'));
+    expect(ubahNama.top, greaterThan(email.bottom));
+    expect(ubahNama.height, greaterThanOrEqualTo(48));
+
+    await scrollUntilFound(tester, find.text('Hapus akun'));
+    final hapus = tester.getRect(find.text('Hapus akun'));
+    expect((hapus.center.dx - 160).abs(), lessThanOrEqualTo(1));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Status bar transparan dengan ikon gelap di atas latar krem',
+      (tester) async {
+    await auth.signInAs('uid-1', name: 'Andi');
+    await pumpApp(tester);
+
+    final overlay = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+      find.byType(AnnotatedRegion<SystemUiOverlayStyle>).first,
+    );
+    expect(overlay.value.statusBarColor, Colors.transparent);
+    expect(overlay.value.statusBarIconBrightness, Brightness.dark);
+    expect(overlay.value.statusBarBrightness, Brightness.light);
+    expect(AppTheme.light.scaffoldBackgroundColor, AppColors.background);
   });
 }
