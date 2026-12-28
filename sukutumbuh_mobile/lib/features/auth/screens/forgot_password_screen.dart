@@ -64,7 +64,17 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            const AppTopBar(title: 'Lupa sandi'),
+            AppTopBar(
+              title: 'Lupa sandi',
+              showBack: true,
+              onBack: () {
+                if (context.canPop()) {
+                  context.pop();
+                } else {
+                  context.go('/login');
+                }
+              },
+            ),
             Expanded(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.all(16),

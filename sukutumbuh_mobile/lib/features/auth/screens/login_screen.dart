@@ -130,7 +130,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         TextButton(
                           onPressed: _submitting
                               ? null
-                              : () => context.go('/forgot-password'),
+                              : () => context.push('/forgot-password'),
                           child: const Text('Lupa sandi?'),
                         ),
                       ],
@@ -140,7 +140,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 const SizedBox(height: 16),
                 TextButton(
                   onPressed:
-                      _submitting ? null : () => context.go('/register'),
+                      _submitting ? null : () => context.push('/register'),
                   child: const Text('Belum punya akun? Daftar'),
                 ),
               ],

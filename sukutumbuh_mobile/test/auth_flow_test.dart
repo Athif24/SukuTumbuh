@@ -253,6 +253,46 @@ void main() {
       expect(auth.calls, contains('sendPasswordResetEmail'));
     });
 
+    testWidgets('Login -> Lupa sandi -> back (icon & system) kembali ke Login',
+        (tester) async {
+      await tester.pumpWidget(buildTestApp(auth, api, txApi));
+      await settle(tester);
+      await tester.tap(find.text('Lupa sandi?'));
+      await settle(tester);
+      expect(location(tester), '/forgot-password');
+      expect(find.byTooltip('Kembali'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Kembali'));
+      await settle(tester);
+      expect(location(tester), '/login');
+
+      await tester.tap(find.text('Lupa sandi?'));
+      await settle(tester);
+      await tester.binding.handlePopRoute();
+      await settle(tester);
+      expect(location(tester), '/login');
+    });
+
+    testWidgets('Login -> Daftar -> back (icon & system) kembali ke Login',
+        (tester) async {
+      await tester.pumpWidget(buildTestApp(auth, api, txApi));
+      await settle(tester);
+      await tester.tap(find.text('Belum punya akun? Daftar'));
+      await settle(tester);
+      expect(location(tester), '/register');
+      expect(find.byTooltip('Kembali'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Kembali'));
+      await settle(tester);
+      expect(location(tester), '/login');
+
+      await tester.tap(find.text('Belum punya akun? Daftar'));
+      await settle(tester);
+      await tester.binding.handlePopRoute();
+      await settle(tester);
+      expect(location(tester), '/login');
+    });
+
     testWidgets('Ubah nama di Profil memperbarui DB dan klaim Firebase',
         (tester) async {
       await auth.signInAs('uid-1', name: 'Andi');

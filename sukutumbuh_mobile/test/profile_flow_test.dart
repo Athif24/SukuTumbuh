@@ -49,18 +49,19 @@ void main() {
     expect(find.text('Andi'), findsOneWidget);
   });
 
-  testWidgets('navigasi Profil -> back dan Profil -> tab lain -> Beranda',
+  testWidgets('Profil tanpa icon back; system back kembali ke Beranda',
       (tester) async {
     await auth.signInAs('uid-1', name: 'Andi');
     await tester.pumpWidget(buildTestApp(auth, api, txApi));
     await settle(tester);
 
-    // Beranda -> Profil -> back
     await tester.tap(find.widgetWithText(OutlinedButton, 'Profil'));
     await tester.pumpAndSettle();
     expect(location(tester), '/profile');
-    await tester.tap(find.byTooltip('Kembali'));
-    await tester.pumpAndSettle();
+    expect(find.byTooltip('Kembali'), findsNothing);
+
+    await tester.binding.handlePopRoute();
+    await settle(tester);
     expect(location(tester), '/');
 
     // Beranda -> Profil -> tab lain -> Beranda

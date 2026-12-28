@@ -21,6 +21,7 @@ import 'package:sukutumbuh_mobile/shared/widgets/app_top_bar.dart';
 import 'package:sukutumbuh_mobile/shared/widgets/hard_shadow.dart';
 
 import 'fakes.dart';
+import 'profile_flow_test.dart' as profile;
 import 'savings_flow_test.dart' as savings;
 import 'widget_test.dart';
 
@@ -912,6 +913,48 @@ void main() {
     );
     expect(bannerRect.top - topBarBottom, lessThan(20));
     expect(retryRect.top, greaterThan(bannerRect.bottom));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Back dari Riwayat, Catat, Statistik, Nabung kembali ke Beranda',
+      (tester) async {
+    await auth.signInAs('uid-1', name: 'Andi');
+    await pumpApp(tester);
+
+    for (final entry in const {
+      'Riwayat': '/riwayat',
+      'Catat': '/catat',
+      'Statistik': '/statistik',
+      'Nabung': '/nabung',
+    }.entries) {
+      await tester.tap(find.text(entry.key));
+      await settle(tester);
+      expect(profile.location(tester), entry.value);
+
+      await tester.binding.handlePopRoute();
+      await settle(tester);
+      expect(profile.location(tester), '/');
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Back dari halaman detail target ke Nabung lalu Beranda',
+      (tester) async {
+    savingsApi.seedTarget('uid-1', reviewTarget());
+    seedManyEntries(3);
+    await auth.signInAs('uid-1', name: 'Andi');
+    await pumpApp(tester);
+
+    await openReviewTarget(tester);
+    expect(profile.location(tester), '/savings/targets/detail');
+
+    await tester.binding.handlePopRoute();
+    await savings.settleRoute(tester);
+    expect(profile.location(tester), '/nabung');
+
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(profile.location(tester), '/');
     expect(tester.takeException(), isNull);
   });
 }

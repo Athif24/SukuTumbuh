@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../../core/offline/offline_providers.dart';
 import '../../../core/theme/app_colors.dart';
@@ -106,36 +105,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   }
 
   Future<void> _signOut() async {
-    final uid = ref.read(authGatewayProvider).currentUser?.uid;
-    final pending =
-        uid == null ? 0 : await ref.read(offlineStoreProvider).pendingCount(uid);
-    if (!mounted) return;
-    if (pending > 0) {
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('Antrean belum terkirim'),
-          content: Text(
-            'Antrean belum terkirim ($pending catatan). Keluar? '
-            'Antrean tetap tersimpan di HP ini dan akan dikirim saat masuk kembali.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('Batal'),
-            ),
-            HardShadow(
-              child: FilledButton(
-                onPressed: () => Navigator.of(dialogContext).pop(true),
-                child: const Text('Keluar'),
-              ),
-            ),
-          ],
-        ),
-      );
-      if (confirmed != true || !mounted) return;
-    }
-
     setState(() {
       _signingOut = true;
       _errorMessage = null;
@@ -251,17 +220,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            AppTopBar(
-              title: 'Profil',
-              showBack: true,
-              onBack: () {
-                if (context.canPop()) {
-                  context.pop();
-                } else {
-                  context.go('/');
-                }
-              },
-            ),
+            const AppTopBar(title: 'Profil'),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
               child: Column(
