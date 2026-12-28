@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
+import 'hard_shadow.dart';
 
 class AppButton extends StatelessWidget {
   const AppButton({
@@ -11,6 +12,7 @@ class AppButton extends StatelessWidget {
     this.backgroundColor,
     this.foregroundColor,
     this.icon,
+    this.showShadow = true,
   });
 
   final String label;
@@ -19,12 +21,13 @@ class AppButton extends StatelessWidget {
   final Color? backgroundColor;
   final Color? foregroundColor;
   final IconData? icon;
+  final bool showShadow;
 
   @override
   Widget build(BuildContext context) {
     final enabled = onPressed != null && !isLoading;
 
-    return FilledButton(
+    final button = FilledButton(
       onPressed: enabled ? onPressed : null,
       style: backgroundColor == null
           ? null
@@ -57,6 +60,12 @@ class AppButton extends StatelessWidget {
                 ),
               ],
             ),
+    );
+
+    if (!showShadow) return button;
+    return HardShadow(
+      borderRadius: BorderRadius.circular(AppDecorations.radius),
+      child: button,
     );
   }
 }
