@@ -181,7 +181,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ),
                 ),
                 const SizedBox(width: 12),
-                Flexible(
+                Expanded(
                   child: Text(
                     summaryState.value == null
                         ? '—'
@@ -232,7 +232,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ],
     );
 
-    final entries = <Widget>[
+    final banners = <Widget>[
       if (offlineStatus.isOffline) ...[
         AppCard(
           color: AppColors.goldLight,
@@ -271,6 +271,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ),
         const SizedBox(height: 12),
       ],
+    ];
+
+    final entries = <Widget>[
       if (recentState.isLoading) ...[
         const Padding(
           padding: EdgeInsets.symmetric(vertical: 24),
@@ -341,69 +344,83 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
           ),
           Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final remaining =
-                    constraints.maxHeight - (_fixedHeight ?? 0) - 4;
-                if (constraints.maxHeight < 480 ||
-                    (_fixedHeight != null && remaining < 120)) {
-                  return RefreshIndicator(
-                    key: _refreshIndicatorKey,
-                    onRefresh: _refresh,
-                    notificationPredicate: (notification) =>
-                        notification.depth == 0,
-                    child: ListView(
-                      controller: _recentScrollController,
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+            child: RefreshIndicator(
+              key: _refreshIndicatorKey,
+              onRefresh: _refresh,
+              notificationPredicate: (notification) => notification.depth == 0,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        fixedCards,
-                        const SizedBox(height: 12),
-                        ...entries,
+                        ...banners,
+                        if (banners.isNotEmpty) const SizedBox(height: 12),
                       ],
                     ),
-                  );
-                }
-                return RefreshIndicator(
-                  key: _refreshIndicatorKey,
-                  onRefresh: _refresh,
-                  notificationPredicate: (notification) =>
-                      notification.depth == 0,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      GestureDetector(
-                        behavior: HitTestBehavior.translucent,
-                        onVerticalDragStart: (_) => _fixedDragAccum = 0,
-                        onVerticalDragUpdate: (details) {
-                          if (!_recentScrollController.hasClients ||
-                              _recentScrollController.offset > 0) {
-                            return;
-                          }
-                          _fixedDragAccum += details.delta.dy;
-                          if (_fixedDragAccum >= 80) {
-                            _refreshIndicatorKey.currentState?.show();
-                          }
-                        },
-                        onVerticalDragEnd: (_) => _fixedDragAccum = 0,
-                        onVerticalDragCancel: () => _fixedDragAccum = 0,
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-                          child: fixedCards,
-                        ),
-                      ),
-                      Expanded(
-                        child: ListView(
-                          controller: _recentScrollController,
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-                          children: entries,
-                        ),
-                      ),
-                    ],
                   ),
-                );
-              },
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final remaining =
+                            constraints.maxHeight - (_fixedHeight ?? 0) - 4;
+                        if (constraints.maxHeight < 480 ||
+                            (_fixedHeight != null && remaining < 120)) {
+                          return ListView(
+                            controller: _recentScrollController,
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                            children: [
+                              fixedCards,
+                              const SizedBox(height: 12),
+                              ...entries,
+                            ],
+                          );
+                        }
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            GestureDetector(
+                              behavior: HitTestBehavior.translucent,
+                              onVerticalDragStart: (_) => _fixedDragAccum = 0,
+                              onVerticalDragUpdate: (details) {
+                                if (!_recentScrollController.hasClients ||
+                                    _recentScrollController.offset > 0) {
+                                  return;
+                                }
+                                _fixedDragAccum += details.delta.dy;
+                                if (_fixedDragAccum >= 80) {
+                                  _refreshIndicatorKey.currentState?.show();
+                                }
+                              },
+                              onVerticalDragEnd: (_) => _fixedDragAccum = 0,
+                              onVerticalDragCancel: () => _fixedDragAccum = 0,
+                              child: Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                                child: fixedCards,
+                              ),
+                            ),
+                            Expanded(
+                              child: ListView(
+                                controller: _recentScrollController,
+                                physics:
+                                    const AlwaysScrollableScrollPhysics(),
+                                padding:
+                                    const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                                children: entries,
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ],

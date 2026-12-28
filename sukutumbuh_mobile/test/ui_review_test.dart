@@ -16,6 +16,7 @@ import 'package:sukutumbuh_mobile/features/transactions/models/transaction.dart'
 import 'package:sukutumbuh_mobile/main.dart';
 import 'package:sukutumbuh_mobile/shared/widgets/app_button.dart';
 import 'package:sukutumbuh_mobile/shared/widgets/app_card.dart';
+import 'package:sukutumbuh_mobile/shared/widgets/app_top_bar.dart';
 import 'package:sukutumbuh_mobile/shared/widgets/hard_shadow.dart';
 
 import 'fakes.dart';
@@ -663,5 +664,91 @@ void main() {
     await pullDown(tester, saldoCenter, steps: 4, step: 30);
     expect(summaryCalls(), before + 1);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Tabungan (terpisah): nominal rata kanan, label tetap kiri',
+      (tester) async {
+    tester.view.physicalSize = const Size(393, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.physicalSize = const Size(800, 600);
+      tester.view.devicePixelRatio = 1.0;
+    });
+
+    await auth.signInAs('uid-1', name: 'Andi');
+    await pumpApp(tester);
+
+    final card = find.ancestor(
+      of: find.text('Tabungan (terpisah)'),
+      matching: find.byType(AppCard),
+    );
+    final cardRect = tester.getRect(card);
+    final labelRect = tester.getRect(find.text('Tabungan (terpisah)'));
+    final amountRect = tester.getRect(
+      find.descendant(of: card, matching: find.text('Rp0')),
+    );
+    expect(labelRect.left, closeTo(cardRect.left + 14, 1));
+    expect(amountRect.right, closeTo(cardRect.right - 14, 1));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Banner offline dan Coba Lagi diam tepat di bawah Top Bar '
+      '(layout normal dan layar pendek)', (tester) async {
+    for (final size in const [Size(393, 800), Size(320, 480)]) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      await seedHomeTransactions(8);
+      await auth.signInAs('uid-1', name: 'Andi');
+      txApi.getSummaryErrorCode = '500';
+      await tester.pumpWidget(
+        MediaQuery(
+          data: MediaQueryData.fromView(tester.view).copyWith(
+            textScaler: TextScaler.linear(size.width == 320 ? 1.3 : 1.0),
+          ),
+          child:
+              buildTestApp(auth, api, txApi, store, connectivity, savingsApi),
+        ),
+      );
+      await settle(tester);
+      connectivity.setConnected(false);
+      await settle(tester);
+
+      final topBarBottom = tester.getRect(find.byType(AppTopBar)).bottom;
+      final offlineRect = tester.getRect(find.text('Offline, data terakhir'));
+      final errorRect = tester.getRect(
+        find.text('Gagal menghubungi server. Coba lagi nanti'),
+      );
+      final retryRect = tester.getRect(
+        find.widgetWithText(OutlinedButton, 'Coba Lagi'),
+      );
+      expect(offlineRect.top, greaterThanOrEqualTo(topBarBottom));
+      expect(offlineRect.top - topBarBottom, lessThan(20));
+      expect(errorRect.top, greaterThan(offlineRect.bottom));
+      expect(retryRect.top, greaterThan(errorRect.bottom));
+      expect(
+        retryRect.bottom,
+        lessThan(tester.getRect(find.text('Saldo tersedia')).top),
+      );
+
+      await tester.drag(find.byType(ListView).last, const Offset(0, -1600));
+      await settle(tester);
+      expect(tester.getRect(find.text('Offline, data terakhir')), offlineRect);
+      expect(
+        tester.getRect(find.text('Gagal menghubungi server. Coba lagi nanti')),
+        errorRect,
+      );
+      expect(
+        tester.getRect(find.widgetWithText(OutlinedButton, 'Coba Lagi')),
+        retryRect,
+      );
+      expect(tester.takeException(), isNull);
+
+      connectivity.setConnected(true);
+      txApi.getSummaryErrorCode = null;
+      await tester.pumpWidget(const SizedBox.shrink());
+      await settle(tester);
+    }
+    tester.view.physicalSize = const Size(800, 600);
+    tester.view.devicePixelRatio = 1.0;
   });
 }
