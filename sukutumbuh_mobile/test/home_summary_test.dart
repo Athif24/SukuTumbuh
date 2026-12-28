@@ -170,6 +170,7 @@ void main() {
       txApi.calls.where((c) => c == 'GET /transactions?type=all&limit=5').length,
       recentBefore + 1,
     );
+    await scrollUntilFound(tester, find.text('Kopi'));
     expect(find.text('Kopi'), findsWidgets);
     expect(find.text('Rp10.000'), findsWidgets);
     expect(tester.takeException(), isNull);

@@ -122,8 +122,10 @@ void main() {
     await createViaUi(tester, amount: '25000', description: 'Kopi offline');
     expect(location(tester), '/');
     expect(find.text('Offline, data terakhir'), findsOneWidget);
+    await scrollUntilFound(tester, find.text('Menunggu terkirim'));
     expect(find.text('Menunggu terkirim'), findsWidgets);
     expect(find.text('Kopi offline'), findsWidgets);
+    await scrollToTop(tester);
     expect(find.text('Rp75.000'), findsOneWidget);
 
     final queue = await store.readQueue('uid-1');
@@ -138,8 +140,10 @@ void main() {
       buildTestApp(auth, api, txApi, store, connectivity),
     );
     await settle(tester);
+    await scrollUntilFound(tester, find.text('Kopi offline'));
     expect(find.text('Kopi offline'), findsWidgets);
     expect(find.text('Menunggu terkirim'), findsWidgets);
+    await scrollToTop(tester);
     expect(find.text('Rp75.000'), findsOneWidget);
 
     await openTab(tester, 'Riwayat');
@@ -210,7 +214,9 @@ void main() {
     );
     expect(await store.readQueue('uid-1'), isEmpty);
     expect(find.text('Menunggu terkirim'), findsNothing);
+    await scrollUntilFound(tester, find.text('Roti'));
     expect(find.text('Roti'), findsWidgets);
+    await scrollToTop(tester);
     expect(find.text('Rp88.000'), findsOneWidget);
     expect(
       txApi.calls.where((call) => call == 'GET /transactions/summary').length,
@@ -239,8 +245,10 @@ void main() {
     goOnline();
     await settle(tester);
 
+    await scrollUntilFound(tester, find.text('Gagal: Bad Request'));
     expect(find.text('Gagal: Bad Request'), findsWidgets);
     expect(find.text('Menunggu terkirim'), findsNothing);
+    await scrollToTop(tester);
     expect(find.text('1 catatan gagal belum dihitung ke saldo. Perbaiki atau hapus di Riwayat.'),
         findsOneWidget);
     // Opsi A: item gagal (7000) tidak masuk saldo; hanya 'Baik' (10000).

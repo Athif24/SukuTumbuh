@@ -63,7 +63,7 @@ Future<void> settleRoute(WidgetTester tester) async {
 }
 
 Future<void> popRoute(WidgetTester tester) async {
-  await tester.tap(find.byType(BackButton));
+  await tester.tap(find.byTooltip('Kembali'));
   await settleRoute(tester);
 }
 

@@ -50,18 +50,19 @@ void main() {
 
       await tester.enterText(field('Nama'), 'Dewi');
       await tester.enterText(field('Email'), 'dewi@example.com');
-      await tester.enterText(field('Sandi'), 'rahasia123');
-      await tester.enterText(field('Ulangi Sandi'), 'rahasia123');
+      await tester.enterText(field('Kata sandi'), 'rahasia123');
+      await scrollUntilFound(tester, field('Ulangi kata sandi'));
+      await tester.enterText(field('Ulangi kata sandi'), 'rahasia123');
 
       // Menahan PATCH /me agar status "registering" benar-benar teruji:
       // meski akun Firebase sudah dibuat dan auth state berubah, router
       // tetap di /register sampai seluruh urutan + reload profil selesai.
       api.patchNameGate = Completer<void>();
-      await tester.tap(find.widgetWithText(AppButton, 'Daftar'));
+      await tester.tap(find.widgetWithText(AppButton, 'Buat akun'));
       await settle(tester);
 
       expect(location(tester), '/register');
-      expect(find.text('Buat Akun'), findsOneWidget);
+      expect(find.byType(AppButton), findsOneWidget);
       expect(find.byType(CircularProgressIndicator), findsWidgets);
       expect(api.calls, ['GET /me', 'PATCH /me:Dewi']);
 
@@ -85,11 +86,10 @@ void main() {
 
   group('Revisi 2 — Hapus Akun tanpa GET /me setelah DELETE /me', () {
     Future<void> openDeleteDialog(WidgetTester tester) async {
-      await tester.tap(find.byTooltip('Profil'));
-      await settle(tester);
-      await tester.ensureVisible(find.widgetWithText(AppButton, 'Hapus Akun'));
-      await tester.pump();
-      await tester.tap(find.widgetWithText(AppButton, 'Hapus Akun'));
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Profil'));
+      await tester.pumpAndSettle();
+      await scrollUntilFound(tester, find.text('Hapus akun'));
+      await tester.tap(find.text('Hapus akun'));
       await settle(tester);
       await tester.enterText(find.byType(TextFormField).last, 'rahasia123');
       await tester.tap(find.widgetWithText(AppButton, 'Hapus Akun').last);
@@ -172,6 +172,7 @@ void main() {
       ]);
       await tester.pumpWidget(buildTestApp(auth, api, txApi));
       await settle(tester);
+      await scrollUntilFound(tester, find.text('Kopi lama'));
       expect(find.text('Kopi lama'), findsOneWidget);
 
       txApi.seed('uid-2', [
@@ -191,6 +192,7 @@ void main() {
       expect(find.text('Kopi lama'), findsNothing);
 
       await settle(tester);
+      await scrollUntilFound(tester, find.text('Teh baru'));
       expect(find.text('Teh baru'), findsOneWidget);
       expect(api.calls, ['GET /me']);
     });
@@ -240,7 +242,8 @@ void main() {
       await settle(tester);
 
       await tester.enterText(field('Email'), 'tidakada@example.com');
-      await tester.tap(find.widgetWithText(AppButton, 'Kirim Tautan Reset'));
+      await scrollUntilFound(tester, find.widgetWithText(AppButton, 'Kirim tautan'));
+      await tester.tap(find.widgetWithText(AppButton, 'Kirim tautan'));
       await settle(tester);
 
       expect(
@@ -255,16 +258,20 @@ void main() {
       await auth.signInAs('uid-1', name: 'Andi');
       await tester.pumpWidget(buildTestApp(auth, api, txApi));
       await settle(tester);
-      await tester.tap(find.byTooltip('Profil'));
-      await settle(tester);
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Profil'));
+      await tester.pumpAndSettle();
 
+      await scrollUntilFound(tester, find.text('Ubah nama'));
+      await tester.tap(find.text('Ubah nama'));
+      await tester.pumpAndSettle();
       await tester.enterText(field('Nama'), 'Andi Baru');
-      await tester.tap(find.widgetWithText(AppButton, 'Simpan Nama'));
-      await settle(tester);
+      await tester.tap(find.widgetWithText(AppButton, 'Simpan'));
+      await tester.pumpAndSettle();
 
       expect(api.calls, contains('PATCH /me:Andi Baru'));
       expect(auth.currentFakeUser!.calls, contains('updateDisplayName:Andi Baru'));
       expect(auth.currentFakeUser!.calls, contains('getIdToken(force)'));
+      await scrollUntilFound(tester, find.text('Nama berhasil diperbarui'));
       expect(find.text('Nama berhasil diperbarui'), findsOneWidget);
     });
   });

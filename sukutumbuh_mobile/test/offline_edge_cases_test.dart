@@ -100,6 +100,7 @@ void main() {
     );
     expect(await store.readQueue('uid-1'), isEmpty);
     expect(txApi.itemsOf('uid-1').single.description, 'Kopi tertunda');
+    await scrollUntilFound(tester, find.text('Kopi tertunda'));
     expect(find.text('Kopi tertunda'), findsWidgets);
     expect(find.text('Menunggu terkirim'), findsNothing);
   });
@@ -369,7 +370,7 @@ void main() {
     expect(location(tester), '/transactions/edit');
     expect(txApi.itemsOf('uid-1').single.description, 'Kopi server');
 
-    await tester.tap(find.byType(BackButton));
+    await tester.tap(find.byTooltip('Kembali'));
     await settleRoute(tester);
     expect(location(tester), '/riwayat');
 

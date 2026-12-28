@@ -161,6 +161,7 @@ void main() {
       hasLength(1),
     );
     expect(await store.readQueue('uid-1'), isEmpty);
+    await scrollUntilFound(tester, find.text('Rahasia A'));
     expect(find.text('Rahasia A'), findsWidgets);
   });
 
@@ -177,12 +178,11 @@ void main() {
     await settle(tester);
 
     await createViaUi(tester, amount: '12000', description: 'Tunda');
-    await tester.tap(find.byTooltip('Profil'));
-    await settle(tester);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Profil'));
+    await tester.pumpAndSettle();
     expect(location(tester), '/profile');
 
-    await tester.ensureVisible(find.widgetWithText(AppButton, 'Keluar'));
-    await tester.pump();
+    await scrollUntilFound(tester, find.widgetWithText(AppButton, 'Keluar'));
     await tester.tap(find.widgetWithText(AppButton, 'Keluar'));
     await settle(tester);
     expect(find.text('Antrean belum terkirim'), findsOneWidget);
@@ -200,8 +200,7 @@ void main() {
     expect(auth.currentFakeUser?.uid, 'uid-1');
     expect(await store.readQueue('uid-1'), hasLength(1));
 
-    await tester.ensureVisible(find.widgetWithText(AppButton, 'Keluar'));
-    await tester.pump();
+    await scrollUntilFound(tester, find.widgetWithText(AppButton, 'Keluar'));
     await tester.tap(find.widgetWithText(AppButton, 'Keluar'));
     await settle(tester);
     await tester.tap(find.descendant(
@@ -222,6 +221,7 @@ void main() {
       hasLength(1),
     );
     expect(await store.readQueue('uid-1'), isEmpty);
+    await scrollUntilFound(tester, find.text('Tunda'));
     expect(find.text('Tunda'), findsWidgets);
   });
 
@@ -242,11 +242,10 @@ void main() {
     expect(await store.readSnapshot('uid-1'), isNotNull);
     expect(await store.readQueue('uid-1'), hasLength(1));
 
-    await tester.tap(find.byTooltip('Profil'));
-    await settle(tester);
-    await tester.ensureVisible(find.widgetWithText(AppButton, 'Hapus Akun'));
-    await tester.pump();
-    await tester.tap(find.widgetWithText(AppButton, 'Hapus Akun'));
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Profil'));
+    await tester.pumpAndSettle();
+    await scrollUntilFound(tester, find.text('Hapus akun'));
+    await tester.tap(find.text('Hapus akun'));
     await settle(tester);
     expect(find.text('Hapus Akun?'), findsOneWidget);
     await tester.enterText(field('Sandi'), 'rahasia');

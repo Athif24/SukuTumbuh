@@ -136,6 +136,7 @@ void main() {
     expect(find.text('Offline, data terakhir'), findsOneWidget);
     expect(find.byType(ErrorBanner), findsNothing);
     expect(find.text('Rp25.000'), findsOneWidget);
+    await scrollUntilFound(tester, find.text('Kopi pagi'));
     expect(find.text('Kopi pagi'), findsWidgets);
     expect(find.text('Bonus'), findsWidgets);
 
@@ -160,12 +161,15 @@ void main() {
     txApi.seed('uid-2', [item('tx-b', 'Teh B', 20000)]);
     await auth.signInAs('uid-2', name: 'Budi');
     await settle(tester);
+    await scrollUntilFound(tester, find.text('Teh B'));
     expect(find.text('Teh B'), findsWidgets);
     expect(find.text('Kopi A'), findsNothing);
 
     goOffline();
     await settle(tester);
+    await scrollToTop(tester);
     expect(find.text('Offline, data terakhir'), findsOneWidget);
+    await scrollUntilFound(tester, find.text('Teh B'));
     expect(find.text('Teh B'), findsWidgets);
     expect(find.text('Kopi A'), findsNothing);
     expect(await store.readSnapshot('uid-1'), isNotNull);
@@ -181,11 +185,10 @@ void main() {
     );
     await settle(tester);
 
-    await tester.tap(find.byTooltip('Profil'));
-    await settle(tester);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Profil'));
+    await tester.pumpAndSettle();
     expect(location(tester), '/profile');
-    await tester.ensureVisible(find.widgetWithText(AppButton, 'Keluar'));
-    await tester.pump();
+    await scrollUntilFound(tester, find.widgetWithText(AppButton, 'Keluar'));
     await tester.tap(find.widgetWithText(AppButton, 'Keluar'));
     await settle(tester);
     expect(location(tester), '/login');
@@ -197,7 +200,9 @@ void main() {
 
     expect(location(tester), '/');
     expect(find.text('Offline, data terakhir'), findsOneWidget);
+    await scrollUntilFound(tester, find.text('Roti'));
     expect(find.text('Roti'), findsWidgets);
+    await scrollUntilFound(tester, find.text('-Rp12.000'));
     expect(find.text('-Rp12.000'), findsOneWidget);
   });
 

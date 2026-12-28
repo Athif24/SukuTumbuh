@@ -89,8 +89,10 @@ void main() {
       await settle(tester);
 
       expect(location(tester), '/');
+      await scrollUntilFound(tester, find.text('Belanja besar'));
       expect(find.text('Belanja besar'), findsOneWidget);
       expect(find.text('−Rp1.000.000.000.000'), findsWidgets);
+      await scrollToTop(tester);
       expect(find.text('Saldo tersedia'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
@@ -156,6 +158,7 @@ void main() {
       await tester.pumpWidget(buildTestApp(auth, api, txApi));
       await settle(tester);
       expect(tester.takeException(), isNull);
+      await scrollUntilFound(tester, find.text('−Rp1.000.000.000.000'));
       expect(find.text('−Rp1.000.000.000.000'), findsWidgets);
 
       await openTab(tester, 'Catat');
@@ -254,6 +257,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
       expect(find.text('Item 1'), findsNothing);
       await settle(tester);
+      await scrollUntilFound(tester, find.text('Belum ada catatan'));
       expect(find.text('Belum ada catatan'), findsOneWidget);
     });
   });

@@ -47,8 +47,8 @@ void main() {
     );
     await settle(tester);
 
-    await tester.tap(find.byTooltip('Profil'));
-    await settle(tester);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Profil'));
+    await tester.pumpAndSettle();
 
     expect(find.text('Pengingat harian'), findsOneWidget);
     expect(find.text('19.00'), findsOneWidget);
@@ -124,11 +124,10 @@ void main() {
     await settle(tester);
     expect(gateway.scheduled, hasLength(2));
 
-    await tester.tap(find.byTooltip('Profil'));
-    await settle(tester);
-    await tester.ensureVisible(find.widgetWithText(AppButton, 'Hapus Akun'));
-    await tester.pump();
-    await tester.tap(find.widgetWithText(AppButton, 'Hapus Akun'));
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Profil'));
+    await tester.pumpAndSettle();
+    await scrollUntilFound(tester, find.text('Hapus akun'));
+    await tester.tap(find.text('Hapus akun'));
     await settle(tester);
     await tester.enterText(find.byType(TextFormField).last, 'rahasia123');
     await tester.tap(find.widgetWithText(AppButton, 'Hapus Akun').last);
