@@ -168,12 +168,6 @@ class _SavingsEntryFormScreenState
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             Text(
-                              title,
-                              style: Theme.of(context).textTheme.headlineLarge,
-                              textAlign: TextAlign.center,
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
                               widget.args.target.name,
                               textAlign: TextAlign.center,
                               style: const TextStyle(

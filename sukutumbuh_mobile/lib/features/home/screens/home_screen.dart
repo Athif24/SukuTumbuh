@@ -11,8 +11,10 @@ import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_top_bar.dart';
 import '../../../shared/widgets/hard_shadow.dart';
 import '../../reminders/providers/reminder_providers.dart';
+import '../../auth/providers/auth_providers.dart';
 import '../../auth/screens/login_screen.dart';
 import '../../statistics/providers/statistics_providers.dart';
+import '../../statistics/utils/statistics_calculator.dart';
 import '../../transactions/providers/offline_sync_controller.dart';
 import '../../transactions/providers/transactions_providers.dart';
 import '../../transactions/utils/transaction_error_messages.dart';
@@ -27,6 +29,24 @@ class HomeScreen extends ConsumerStatefulWidget {
 }
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
+  HomeAveragesState? _lastAverages;
+
+  /// Saat provider dihitung ulang, pertahankan nilai terakhir untuk uid yang
+  /// sama agar kartu tidak berkedip; ganti akun langsung mengosongkan nilai lama.
+  HomeAveragesState? _resolveAverages(WidgetRef ref) {
+    final authUser = ref.watch(authStateChangesProvider).asData?.value;
+    final uid = authUser?.uid ?? ref.read(authGatewayProvider).currentUser?.uid;
+    final averagesAsync = ref.watch(homeAveragesProvider);
+    final data = averagesAsync.asData?.value;
+    if (data != null) {
+      _lastAverages = data;
+      return data;
+    }
+    if (uid != null && _lastAverages?.uid == uid) return _lastAverages;
+    _lastAverages = null;
+    return null;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -65,7 +85,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final profileState = ref.watch(profileControllerProvider);
     final summaryState = ref.watch(transactionSummaryControllerProvider);
     final recentState = ref.watch(recentTransactionsControllerProvider);
-    final averages = ref.watch(homeAveragesProvider).asData?.value;
+    final averages = _resolveAverages(ref);
     final offlineStatus = ref.watch(offlineStatusProvider);
     final queued = ref.watch(offlineQueueLookupProvider);
     final failedCount = failedQueueCount(queued.values.toList());
@@ -92,7 +112,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 style: OutlinedButton.styleFrom(
                   backgroundColor: AppColors.surface,
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  minimumSize: const Size(0, 40),
+                  minimumSize: const Size(0, 48),
                 ),
                 child: const Text('Profil'),
               ),
@@ -336,11 +356,10 @@ class _AveragesUnavailable extends StatelessWidget {
 class _AveragesContent extends StatelessWidget {
   const _AveragesContent({required this.data});
 
-  final dynamic data;
+  final StatisticsViewData data;
 
   @override
   Widget build(BuildContext context) {
-    final d = data;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -353,9 +372,17 @@ class _AveragesContent extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 8),
-        _AverageLine(label: 'Masuk', amount: d.averageIncomePerWeek as int, color: AppColors.primary),
+        _AverageLine(
+          label: 'Masuk',
+          amount: data.averageIncomePerWeek,
+          color: AppColors.primary,
+        ),
         const SizedBox(height: 4),
-        _AverageLine(label: 'Keluar', amount: d.averageExpensePerWeek as int, color: AppColors.error),
+        _AverageLine(
+          label: 'Keluar',
+          amount: data.averageExpensePerWeek,
+          color: AppColors.error,
+        ),
         const SizedBox(height: 12),
         const Text(
           'Rata-rata per bulan',
@@ -366,9 +393,17 @@ class _AveragesContent extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 8),
-        _AverageLine(label: 'Masuk', amount: d.averageIncomePerMonth as int, color: AppColors.primary),
+        _AverageLine(
+          label: 'Masuk',
+          amount: data.averageIncomePerMonth,
+          color: AppColors.primary,
+        ),
         const SizedBox(height: 4),
-        _AverageLine(label: 'Keluar', amount: d.averageExpensePerMonth as int, color: AppColors.error),
+        _AverageLine(
+          label: 'Keluar',
+          amount: data.averageExpensePerMonth,
+          color: AppColors.error,
+        ),
       ],
     );
   }

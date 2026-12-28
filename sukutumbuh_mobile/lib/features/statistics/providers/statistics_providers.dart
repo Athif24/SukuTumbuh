@@ -834,8 +834,9 @@ final statisticsControllerProvider =
 
 /// Data rata-rata bulan berjalan untuk Beranda (hanya-baca, tanpa fetch baru).
 class HomeAveragesState {
-  const HomeAveragesState({this.data, this.hasCache = false});
+  const HomeAveragesState({this.uid, this.data, this.hasCache = false});
 
+  final String? uid;
   final StatisticsViewData? data;
   final bool hasCache;
 }
@@ -853,13 +854,14 @@ final homeAveragesProvider = FutureProvider<HomeAveragesState>((ref) async {
   final store = ref.read(offlineStoreProvider);
   final month = monthOfDate(DateFormatter.todayYmd());
   final raw = await store.readCache(uid, statisticsCacheKey(month));
-  if (raw == null) return const HomeAveragesState();
+  if (raw == null) return HomeAveragesState(uid: uid);
   final stats = TransactionStatistics.fromJson(
     jsonDecode(raw) as Map<String, dynamic>,
   );
-  if (stats.month != month) return const HomeAveragesState();
+  if (stats.month != month) return HomeAveragesState(uid: uid);
   final queue = await store.readQueue(uid);
   return HomeAveragesState(
+    uid: uid,
     hasCache: true,
     data: computeStatisticsView(
       base: stats,

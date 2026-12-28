@@ -367,7 +367,7 @@ void main() {
 
     expect(savingsApi.targetsOf('uid-1').single.name, 'Liburan Jepang');
     expect(savingsApi.targetsOf('uid-1').single.targetAmount, 2000000);
-    expect(find.text('Liburan Jepang'), findsWidgets);
+    expect(find.text('Target: Liburan Jepang'), findsOneWidget);
     expect(find.textContaining('dari Rp2.000.000'), findsOneWidget);
     expect(find.text('Kurang Rp1.700.000 lagi'), findsOneWidget);
     expect(await store.readSavingsQueue('uid-1'), isEmpty);
@@ -432,7 +432,7 @@ void main() {
     await tester.tap(find.widgetWithText(AppButton, 'Simpan perubahan'));
     await settleRoute(tester);
 
-    expect(find.text('Laptop Baru'), findsWidgets);
+    expect(find.text('Target: Laptop Baru'), findsOneWidget);
     expect(find.textContaining('dari Rp3.000.000'), findsOneWidget);
     final queue = await store.readSavingsQueue('uid-1');
     expect(queue, hasLength(1));

@@ -15,7 +15,6 @@ import '../../auth/data/auth_error_messages.dart';
 import '../../auth/data/form_validators.dart';
 import '../../auth/providers/auth_providers.dart';
 import '../../auth/screens/login_screen.dart';
-import '../../home/models/profile.dart';
 import '../../home/providers/profile_provider.dart';
 import '../../transactions/providers/offline_sync_controller.dart';
 
@@ -29,7 +28,6 @@ class ProfileScreen extends ConsumerStatefulWidget {
 class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   final _deletePasswordController = TextEditingController();
 
-  String? _loadedUid;
   bool _signingOut = false;
   bool _deleting = false;
   bool _changingPassword = false;
@@ -50,12 +48,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   void dispose() {
     _deletePasswordController.dispose();
     super.dispose();
-  }
-
-  void _syncNameFromProfile(Profile? profile) {
-    if (profile != null && profile.firebaseUid != _loadedUid) {
-      _loadedUid = profile.firebaseUid;
-    }
   }
 
   Future<void> _showEditNameDialog(String currentName) async {
@@ -251,12 +243,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final email = profile?.email ?? currentUser?.email;
     final reminderState = ref.watch(reminderControllerProvider);
 
-    // Inisialisasi nama dari state yang sudah ada (perbaikan bug nama kosong).
-    _syncNameFromProfile(profile);
-    ref.listen<AsyncValue<Profile?>>(profileControllerProvider, (previous, next) {
-      _syncNameFromProfile(next.value);
-    });
-
     final displayName = (profile?.name ?? '').trim();
     final nameLabel = displayName.isEmpty ? 'Nama belum diisi' : displayName;
 
@@ -321,7 +307,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                             child: HardShadow(
                               child: OutlinedButton(
                                 style: OutlinedButton.styleFrom(
-                                  minimumSize: const Size(0, 40),
+                                  minimumSize: const Size(0, 48),
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 12,
                                     vertical: 8,

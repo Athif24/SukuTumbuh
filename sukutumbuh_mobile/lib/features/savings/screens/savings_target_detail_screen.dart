@@ -228,7 +228,7 @@ class _SavingsTargetDetailScreenState
         child: Column(
           children: [
             AppTopBar(
-              title: target?.name ?? 'Detail Target',
+              title: target == null ? 'Detail Target' : 'Target: ${target.name}',
               showBack: true,
               onBack: () => context.pop(),
               action: target != null
@@ -246,181 +246,228 @@ class _SavingsTargetDetailScreenState
                           ? const Text('Target tidak ditemukan')
                           : const CircularProgressIndicator(),
                     )
-                  : RefreshIndicator(
-                      onRefresh: _refresh,
-                      child: ListView(
-                        controller: _scrollController,
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-                        children: [
-                          if (notice != null) ...[
-                            ErrorBanner(message: notice),
-                            TextButton(
-                              onPressed: () => ref
-                                  .read(savingsSyncNoticeProvider.notifier)
-                                  .clear(),
-                              child: const Text('Tutup pesan'),
+                  : LayoutBuilder(
+                      builder: (context, constraints) {
+                        final header = _buildHeader(
+                          target: target,
+                          canEditTarget: canEditTarget,
+                          notice: notice,
+                        );
+                        final entries = _buildEntries(entriesState);
+                        if (constraints.maxHeight < 520) {
+                          return RefreshIndicator(
+                            onRefresh: _refresh,
+                            child: ListView(
+                              controller: _scrollController,
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              padding:
+                                  const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                              children: [...header, ...entries],
                             ),
-                            const SizedBox(height: 8),
-                          ],
-                          _TargetSummaryCard(target: target),
-                          const SizedBox(height: 12),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: AppButton(
-                                  label: 'Setor',
-                                  icon: Icons.add,
-                                  onPressed: () => context.push(
-                                    '/savings/entries/new',
-                                    extra: SavingsEntryFormArgs(
-                                      target: target,
-                                      type: SavingsEntryType.deposit,
-                                    ),
-                                  ),
+                          );
+                        }
+                        return Column(
+                          children: [
+                            Flexible(
+                              flex: 0,
+                              child: SingleChildScrollView(
+                                padding:
+                                    const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: header,
                                 ),
                               ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: AppButton(
-                                  label: 'Tarik',
-                                  icon: Icons.remove,
-                                  backgroundColor: AppColors.gold,
-                                  onPressed: () => context.push(
-                                    '/savings/entries/new',
-                                    extra: SavingsEntryFormArgs(
-                                      target: target,
-                                      type: SavingsEntryType.withdraw,
-                                    ),
-                                  ),
+                            ),
+                            Expanded(
+                              child: RefreshIndicator(
+                                onRefresh: _refresh,
+                                child: ListView(
+                                  controller: _scrollController,
+                                  physics:
+                                      const AlwaysScrollableScrollPhysics(),
+                                  padding:
+                                      const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                                  children: entries,
                                 ),
-                              ),
-                            ],
-                          ),
-                          if (canEditTarget) ...[
-                            Align(
-                              alignment: Alignment.centerRight,
-                              child: TextButton(
-                                onPressed: () => context.push(
-                                  '/savings/targets/edit',
-                                  extra: target,
-                                ),
-                                child: const Text('Ubah target'),
                               ),
                             ),
                           ],
-                          const SizedBox(height: 16),
-                          Text(
-                            'Riwayat',
-                            style: Theme.of(context).textTheme.headlineLarge,
-                          ),
-                          const SizedBox(height: 8),
-                          if (entriesState.isLoading &&
-                              entriesState.items.isEmpty) ...[
-                            const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 24),
-                              child: Center(child: CircularProgressIndicator()),
-                            ),
-                          ] else if (entriesState.error != null &&
-                              entriesState.items.isEmpty) ...[
-                            AppCard(
-                              child: Column(
-                                children: [
-                                  ErrorBanner(
-                                    message: savingsErrorMessage(
-                                      entriesState.error,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 12),
-                                  HardShadow(
-                                    child: OutlinedButton(
-                                      onPressed: _refresh,
-                                      child: const Text('Coba Lagi'),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ] else if (entriesState.items.isEmpty) ...[
-                            AppCard(
-                              child: Column(
-                                children: [
-                                  const Icon(
-                                    Icons.history,
-                                    size: 40,
-                                    color: AppColors.border,
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    entriesState.needsOnlineForMore
-                                        ? 'Riwayat belum dimuat. Periksa koneksi internet.'
-                                        : 'Belum ada setoran atau penarikan.',
-                                    textAlign: TextAlign.center,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ] else ...[
-                            AppCard(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 4,
-                              ),
-                              child: Column(
-                                children: [
-                                  for (
-                                    int i = 0;
-                                    i < entriesState.items.length;
-                                    i++
-                                  ) ...[
-                                    if (i > 0) const Divider(height: 1),
-                                    SavingsEntryTile(
-                                      entry: entriesState.items[i],
-                                      onTap: () =>
-                                          _onEntryTap(entriesState.items[i]),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                            if (entriesState.needsOnlineForMore) ...[
-                              const SizedBox(height: 8),
-                              const Text(
-                                'Halaman berikutnya memerlukan koneksi internet.',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  color: AppColors.border,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ],
-                            if (entriesState.hasMore) ...[
-                              const SizedBox(height: 12),
-                              entriesState.isLoadingMore
-                                  ? const Center(
-                                      child: CircularProgressIndicator(),
-                                    )
-                                  : HardShadow(
-                                      child: OutlinedButton(
-                                        onPressed: () => ref
-                                            .read(
-                                              savingsViewControllerProvider
-                                                  .notifier,
-                                            )
-                                            .loadMoreEntries(widget.targetId),
-                                        child: const Text('Muat lebih banyak'),
-                                      ),
-                                    ),
-                            ],
-                          ],
-                        ],
-                      ),
+                        );
+                      },
                     ),
             ),
           ],
         ),
       ),
     );
+  }
+
+  List<Widget> _buildHeader({
+    required SavingsTargetView target,
+    required bool canEditTarget,
+    required String? notice,
+  }) {
+    return [
+      if (notice != null) ...[
+        ErrorBanner(message: notice),
+        TextButton(
+          onPressed: () =>
+              ref.read(savingsSyncNoticeProvider.notifier).clear(),
+          child: const Text('Tutup pesan'),
+        ),
+        const SizedBox(height: 8),
+      ],
+      _TargetSummaryCard(target: target),
+      const SizedBox(height: 12),
+      Row(
+        children: [
+          Expanded(
+            child: AppButton(
+              label: 'Setor',
+              icon: Icons.add,
+              onPressed: () => context.push(
+                '/savings/entries/new',
+                extra: SavingsEntryFormArgs(
+                  target: target,
+                  type: SavingsEntryType.deposit,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: AppButton(
+              label: 'Tarik',
+              icon: Icons.remove,
+              backgroundColor: AppColors.gold,
+              onPressed: () => context.push(
+                '/savings/entries/new',
+                extra: SavingsEntryFormArgs(
+                  target: target,
+                  type: SavingsEntryType.withdraw,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+      if (canEditTarget) ...[
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            onPressed: () => context.push(
+              '/savings/targets/edit',
+              extra: target,
+            ),
+            child: const Text('Ubah target'),
+          ),
+        ),
+      ],
+      const SizedBox(height: 16),
+      Text(
+        'Riwayat',
+        style: Theme.of(context).textTheme.headlineLarge,
+      ),
+      const SizedBox(height: 8),
+    ];
+  }
+
+  List<Widget> _buildEntries(SavingsEntriesState entriesState) {
+    if (entriesState.isLoading && entriesState.items.isEmpty) {
+      return [
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 24),
+          child: Center(child: CircularProgressIndicator()),
+        ),
+      ];
+    }
+    if (entriesState.error != null && entriesState.items.isEmpty) {
+      return [
+        AppCard(
+          child: Column(
+            children: [
+              ErrorBanner(
+                message: savingsErrorMessage(entriesState.error),
+              ),
+              const SizedBox(height: 12),
+              HardShadow(
+                child: OutlinedButton(
+                  onPressed: _refresh,
+                  child: const Text('Coba Lagi'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ];
+    }
+    if (entriesState.items.isEmpty) {
+      return [
+        AppCard(
+          child: Column(
+            children: [
+              const Icon(
+                Icons.history,
+                size: 40,
+                color: AppColors.border,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                entriesState.needsOnlineForMore
+                    ? 'Riwayat belum dimuat. Periksa koneksi internet.'
+                    : 'Belum ada setoran atau penarikan.',
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
+        ),
+      ];
+    }
+    return [
+      AppCard(
+        padding: const EdgeInsets.symmetric(
+          horizontal: 14,
+          vertical: 4,
+        ),
+        child: Column(
+          children: [
+            for (int i = 0; i < entriesState.items.length; i++) ...[
+              if (i > 0) const Divider(height: 1),
+              SavingsEntryTile(
+                entry: entriesState.items[i],
+                onTap: () => _onEntryTap(entriesState.items[i]),
+              ),
+            ],
+          ],
+        ),
+      ),
+      if (entriesState.needsOnlineForMore) ...[
+        const SizedBox(height: 8),
+        const Text(
+          'Halaman berikutnya memerlukan koneksi internet.',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: AppColors.border,
+            fontSize: 12,
+          ),
+        ),
+      ],
+      if (entriesState.hasMore) ...[
+        const SizedBox(height: 12),
+        entriesState.isLoadingMore
+            ? const Center(child: CircularProgressIndicator())
+            : HardShadow(
+                child: OutlinedButton(
+                  onPressed: () => ref
+                      .read(savingsViewControllerProvider.notifier)
+                      .loadMoreEntries(widget.targetId),
+                  child: const Text('Muat lebih banyak'),
+                ),
+              ),
+      ],
+    ];
   }
 }
 
@@ -479,7 +526,7 @@ class _TargetSummaryCard extends StatelessWidget {
           ClipRRect(
             borderRadius: BorderRadius.circular(2),
             child: Container(
-              height: 12,
+              height: 16,
               decoration: BoxDecoration(
                 color: AppColors.surface,
                 border: Border.all(
@@ -491,7 +538,7 @@ class _TargetSummaryCard extends StatelessWidget {
                 alignment: Alignment.centerLeft,
                 child: FractionallySizedBox(
                   widthFactor: progress,
-                  child: Container(color: AppColors.primary),
+                  child: Container(color: AppColors.gold),
                 ),
               ),
             ),

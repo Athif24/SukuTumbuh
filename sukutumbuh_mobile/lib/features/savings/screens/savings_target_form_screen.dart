@@ -159,12 +159,6 @@ class _SavingsTargetFormScreenState
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Text(
-                              title,
-                              style: Theme.of(context).textTheme.headlineLarge,
-                              textAlign: TextAlign.center,
-                            ),
-                            const SizedBox(height: 16),
                             if (serverTargetOffline &&
                                 _errorMessage == null) ...[
                               const ErrorBanner(message: _kOfflineEditMessage),
