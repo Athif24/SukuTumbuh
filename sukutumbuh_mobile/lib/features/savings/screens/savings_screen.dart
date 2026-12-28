@@ -61,6 +61,7 @@ class _SavingsScreenState extends ConsumerState<SavingsScreen> {
 
     return SafeArea(
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const AppTopBar(title: 'Menabung'),
           Padding(

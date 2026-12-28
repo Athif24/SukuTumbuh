@@ -218,6 +218,31 @@ void main() {
     expect(find.text('Belum ada target'), findsOneWidget);
   });
 
+  testWidgets('Menabung: kartu total dan tombol Buat target baru selebar layar '
+      'dikurangi padding 16 kiri-kanan', (tester) async {
+    await auth.signInAs('uid-1', name: 'Andi');
+    await pumpApp(tester);
+    await openSavings(tester);
+
+    final expectedWidth =
+        tester.view.physicalSize.width / tester.view.devicePixelRatio - 32;
+    final totalCard = find.ancestor(
+      of: find.text('Total tabungan'),
+      matching: find.byType(AppCard),
+    );
+    final createButton = find.widgetWithText(AppButton, 'Buat target baru');
+    expect(
+      tester.getRect(totalCard).width,
+      closeTo(expectedWidth, 0.5),
+      reason: 'kartu total harus selebar layar dikurangi padding 16+16',
+    );
+    expect(
+      tester.getRect(createButton).width,
+      closeTo(expectedWidth, 0.5),
+      reason: 'tombol Buat target baru harus selebar layar dikurangi padding 16+16',
+    );
+  });
+
   testWidgets('Detail target: judul Target: {nama}, progress emas tinggi 16, '
       'bagian diam tetap saat entri di-scroll', (tester) async {
     savingsApi.seedTarget('uid-1', reviewTarget());
