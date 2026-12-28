@@ -183,7 +183,7 @@ void main() {
 
     await popRoute(tester);
     await openTab(tester, 'Beranda');
-    expect(find.text('Tabungan (terpisah)'), findsOneWidget);
+    expect(find.text('Tabungan'), findsOneWidget);
     expect(find.text('Rp300.000'), findsWidgets);
     expect(find.text('Rp700.000'), findsWidgets);
   });

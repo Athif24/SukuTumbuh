@@ -262,16 +262,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 }
               },
             ),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (profileState.isLoading && profile == null)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 24),
-                      child: Center(child: CircularProgressIndicator()),
-                    )
-                  else if (profileState.hasError && profile == null) ...[
+                  if (profileState.hasError && profile == null) ...[
                     ErrorBanner(message: mapAuthError(profileState.error!)),
                     const SizedBox(height: 12),
                     HardShadow(
@@ -283,7 +280,22 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                  ] else
+                  ],
+                ],
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                children: [
+                  if (profileState.isLoading && profile == null)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 24),
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  else if (profileState.hasError && profile == null)
+                    const SizedBox.shrink()
+                  else
                     AppCard(
                       child: LayoutBuilder(
                         builder: (context, constraints) {

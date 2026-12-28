@@ -171,7 +171,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               children: [
                 const Expanded(
                   child: Text(
-                    'Tabungan (terpisah)',
+                    'Tabungan',
                     style: TextStyle(
                       color: AppColors.border,
                       fontFamily: 'PressStart2P',

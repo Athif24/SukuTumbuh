@@ -51,119 +51,93 @@ class _StatisticsScreenState extends ConsumerState<StatisticsScreen> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
         children: [
-          if (offlineStatus.isOffline) ...[
+          if (state.isLoading && !state.hasLoaded) ...[
+            const SizedBox(height: 80),
+            const Center(child: CircularProgressIndicator()),
+            const SizedBox(height: 12),
+            const Center(child: Text('Memuat statistik...')),
+          ] else if (state.error != null) ...[
+            const SizedBox.shrink(),
+          ] else if (state.offlineUnavailable || data == null) ...[
             AppCard(
-              color: AppColors.goldLight,
-              padding: const EdgeInsets.all(12),
               child: const Text(
-                'Offline, data terakhir',
+                'Belum tersedia offline',
+                textAlign: TextAlign.center,
                 style: TextStyle(
                   color: AppColors.border,
-                  fontWeight: FontWeight.w700,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ),
+          ] else ...[
+            _AverageCard(
+              label: 'Rata-rata pemasukan',
+              amount: state.mode == StatisticsMode.perWeek
+                  ? data.averageIncomePerWeek
+                  : data.averageIncomePerMonth,
+              color: AppColors.primary,
+            ),
             const SizedBox(height: 12),
-          ],
-            if (state.isLoading && !state.hasLoaded) ...[
-              const SizedBox(height: 80),
-              const Center(child: CircularProgressIndicator()),
-              const SizedBox(height: 12),
-              const Center(child: Text('Memuat statistik...')),
-            ] else if (state.error != null) ...[
-              AppCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    ErrorBanner(message: mapTransactionError(state.error!)),
-                    const SizedBox(height: 12),
-                    OutlinedButton(
-                      onPressed: _refresh,
-                      child: const Text('Coba Lagi'),
+            _AverageCard(
+              label: 'Rata-rata pengeluaran',
+              amount: state.mode == StatisticsMode.perWeek
+                  ? data.averageExpensePerWeek
+                  : data.averageExpensePerMonth,
+              color: AppColors.error,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              state.mode == StatisticsMode.perWeek
+                  ? displayPeriodPerWeek(state.selectedMonth, data.today)
+                  : displayPeriodPerMonth(
+                      state.selectedMonth,
+                      data.threeMonthsDivisor,
                     ),
-                  ],
-                ),
-              ),
-            ] else if (state.offlineUnavailable || data == null) ...[
-              AppCard(
-                child: const Text(
-                  'Belum tersedia offline',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: AppColors.border,
-                    fontWeight: FontWeight.w600,
+              style: const TextStyle(fontSize: 13, color: AppColors.border),
+            ),
+            const SizedBox(height: 12),
+            _NetCard(
+              label: data.isCurrentMonth
+                  ? 'Selisih bulan ini'
+                  : 'Selisih ${monthNameId(int.parse(state.selectedMonth.split('-')[1]))}',
+              net: data.selectedNet,
+            ),
+            const SizedBox(height: 12),
+            AppCard(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Pengeluaran terbesar',
+                    style: TextStyle(
+                      fontFamily: AppFonts.title,
+                      fontSize: 11,
+                      color: AppColors.border,
+                    ),
                   ),
-                ),
-              ),
-            ] else ...[
-              _AverageCard(
-                label: 'Rata-rata pemasukan',
-                amount: state.mode == StatisticsMode.perWeek
-                    ? data.averageIncomePerWeek
-                    : data.averageIncomePerMonth,
-                color: AppColors.primary,
-              ),
-              const SizedBox(height: 12),
-              _AverageCard(
-                label: 'Rata-rata pengeluaran',
-                amount: state.mode == StatisticsMode.perWeek
-                    ? data.averageExpensePerWeek
-                    : data.averageExpensePerMonth,
-                color: AppColors.error,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                state.mode == StatisticsMode.perWeek
-                    ? displayPeriodPerWeek(state.selectedMonth, data.today)
-                    : displayPeriodPerMonth(
-                        state.selectedMonth,
-                        data.threeMonthsDivisor,
-                      ),
-                style: const TextStyle(fontSize: 13, color: AppColors.border),
-              ),
-              const SizedBox(height: 12),
-              _NetCard(
-                label: data.isCurrentMonth
-                    ? 'Selisih bulan ini'
-                    : 'Selisih ${monthNameId(int.parse(state.selectedMonth.split('-')[1]))}',
-                net: data.selectedNet,
-              ),
-              const SizedBox(height: 12),
-              AppCard(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
+                  const SizedBox(height: 12),
+                  if (data.topExpenses.isEmpty)
                     const Text(
-                      'Pengeluaran terbesar',
-                      style: TextStyle(
-                        fontFamily: AppFonts.title,
-                        fontSize: 11,
-                        color: AppColors.border,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    if (data.topExpenses.isEmpty)
-                      const Text(
-                        'Belum ada pengeluaran',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 13, color: AppColors.border),
-                      )
-                    else
-                      ...data.topExpenses.map(
-                        (expense) => Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: _TopExpenseRow(
-                            expense: expense,
-                            totalExpense: data.selectedTotalExpense,
-                          ),
+                      'Belum ada pengeluaran',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 13, color: AppColors.border),
+                    )
+                  else
+                    ...data.topExpenses.map(
+                      (expense) => Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: _TopExpenseRow(
+                          expense: expense,
+                          totalExpense: data.selectedTotalExpense,
                         ),
                       ),
-                  ],
-                ),
+                    ),
+                ],
               ),
-            ],
+            ),
           ],
+        ],
         ),
       );
 
@@ -172,6 +146,38 @@ class _StatisticsScreenState extends ConsumerState<StatisticsScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const AppTopBar(title: 'Statistik'),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (offlineStatus.isOffline) ...[
+                  AppCard(
+                    color: AppColors.goldLight,
+                    padding: const EdgeInsets.all(12),
+                    child: const Text(
+                      'Offline, data terakhir',
+                      style: TextStyle(
+                        color: AppColors.border,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                if (state.error != null) ...[
+                  ErrorBanner(message: mapTransactionError(state.error!)),
+                  const SizedBox(height: 12),
+                  OutlinedButton(
+                    onPressed: _refresh,
+                    child: const Text('Coba Lagi'),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+              ],
+            ),
+          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             child: AppCard(

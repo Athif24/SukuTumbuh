@@ -65,6 +65,67 @@ class _SavingsScreenState extends ConsumerState<SavingsScreen> {
         children: [
           const AppTopBar(title: 'Menabung'),
           Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (offlineStatus.isOffline) ...[
+                  AppCard(
+                    color: AppColors.goldLight,
+                    padding: const EdgeInsets.all(12),
+                    child: const Text(
+                      'Offline, data terakhir',
+                      style: TextStyle(
+                        color: AppColors.border,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                if (notice != null) ...[
+                  ErrorBanner(message: notice),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      onPressed: () =>
+                          ref.read(savingsSyncNoticeProvider.notifier).clear(),
+                      child: const Text('Tutup pesan'),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                if (failedCount > 0) ...[
+                  AppCard(
+                    color: AppColors.goldLight,
+                    padding: const EdgeInsets.all(12),
+                    child: Text(
+                      '$failedCount antrean tabungan gagal dan tidak dihitung ke '
+                      'total. Buka detail target untuk menghapus lalu mencatat ulang.',
+                      style: const TextStyle(
+                        color: AppColors.border,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                if (state.error != null && state.targets.isEmpty) ...[
+                  ErrorBanner(message: savingsErrorMessage(state.error)),
+                  const SizedBox(height: 12),
+                  HardShadow(
+                    child: OutlinedButton(
+                      onPressed: _refresh,
+                      child: const Text('Coba Lagi'),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+              ],
+            ),
+          ),
+          Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
             child: _TotalSavingsCard(totalSavings: totalSavings),
           ),
@@ -75,58 +136,6 @@ class _SavingsScreenState extends ConsumerState<SavingsScreen> {
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                 children: [
-                  if (offlineStatus.isOffline) ...[
-                    AppCard(
-                      color: AppColors.goldLight,
-                      padding: const EdgeInsets.all(12),
-                      child: const Text(
-                        'Offline, data terakhir',
-                        style: TextStyle(
-                          color: AppColors.border,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  if (notice != null) ...[
-                    ErrorBanner(message: notice),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(
-                        onPressed: () =>
-                            ref.read(savingsSyncNoticeProvider.notifier).clear(),
-                        child: const Text('Tutup pesan'),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-                  if (failedCount > 0) ...[
-                    AppCard(
-                      color: AppColors.goldLight,
-                      padding: const EdgeInsets.all(12),
-                      child: Text(
-                        '$failedCount antrean tabungan gagal dan tidak dihitung ke '
-                        'total. Buka detail target untuk menghapus lalu mencatat ulang.',
-                        style: const TextStyle(
-                          color: AppColors.border,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  if (state.error != null && state.targets.isEmpty) ...[
-                    ErrorBanner(message: savingsErrorMessage(state.error)),
-                    const SizedBox(height: 12),
-                    HardShadow(
-                      child: OutlinedButton(
-                        onPressed: _refresh,
-                        child: const Text('Coba Lagi'),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
                   if (state.isLoading && state.targets.isEmpty) ...[
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 24),

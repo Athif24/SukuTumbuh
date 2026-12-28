@@ -179,27 +179,46 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
         children: [
           const AppTopBar(title: 'Riwayat'),
           Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (offlineStatus.isOffline) ...[
+                  AppCard(
+                    color: AppColors.goldLight,
+                    padding: const EdgeInsets.all(12),
+                    child: const Text(
+                      'Offline, data terakhir',
+                      style: TextStyle(
+                        color: AppColors.border,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                if (state.error != null && state.items.isEmpty) ...[
+                  ErrorBanner(message: mapTransactionError(state.error!)),
+                  const SizedBox(height: 12),
+                  HardShadow(
+                    child: OutlinedButton(
+                      onPressed: _refresh,
+                      child: const Text('Coba Lagi'),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+              ],
+            ),
+          ),
+          Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: _FilterBar(
               selected: filter,
               onSelected: _setFilter,
             ),
           ),
-          if (offlineStatus.isOffline)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: AppCard(
-                color: AppColors.goldLight,
-                padding: const EdgeInsets.all(12),
-                child: const Text(
-                  'Offline, data terakhir',
-                  style: TextStyle(
-                    color: AppColors.border,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ),
           Expanded(
             child: RefreshIndicator(
               onRefresh: _refresh,
@@ -230,25 +249,6 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     if (state.error != null && state.items.isEmpty) {
       return ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(16),
-        children: [
-          const SizedBox(height: 60),
-          AppCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                ErrorBanner(message: mapTransactionError(state.error!)),
-                const SizedBox(height: 12),
-                HardShadow(
-                  child: OutlinedButton(
-                    onPressed: _refresh,
-                    child: const Text('Coba Lagi'),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
       );
     }
 

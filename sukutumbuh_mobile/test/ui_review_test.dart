@@ -9,6 +9,7 @@ import 'package:sukutumbuh_mobile/core/theme/app_theme.dart';
 import 'package:sukutumbuh_mobile/core/utils/date_formatter.dart';
 import 'package:sukutumbuh_mobile/features/savings/models/savings_entry.dart';
 import 'package:sukutumbuh_mobile/features/savings/models/savings_target.dart';
+import 'package:sukutumbuh_mobile/features/auth/screens/login_screen.dart';
 import 'package:sukutumbuh_mobile/features/statistics/models/transaction_statistics.dart';
 import 'package:sukutumbuh_mobile/features/statistics/providers/statistics_providers.dart';
 import 'package:sukutumbuh_mobile/features/statistics/utils/statistics_calculator.dart';
@@ -666,7 +667,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Tabungan (terpisah): nominal rata kanan, label tetap kiri',
+  testWidgets('Tabungan: nominal rata kanan, label tetap kiri',
       (tester) async {
     tester.view.physicalSize = const Size(393, 800);
     tester.view.devicePixelRatio = 1.0;
@@ -679,11 +680,11 @@ void main() {
     await pumpApp(tester);
 
     final card = find.ancestor(
-      of: find.text('Tabungan (terpisah)'),
+      of: find.text('Tabungan'),
       matching: find.byType(AppCard),
     );
     final cardRect = tester.getRect(card);
-    final labelRect = tester.getRect(find.text('Tabungan (terpisah)'));
+    final labelRect = tester.getRect(find.text('Tabungan'));
     final amountRect = tester.getRect(
       find.descendant(of: card, matching: find.text('Rp0')),
     );
@@ -750,5 +751,167 @@ void main() {
     }
     tester.view.physicalSize = const Size(800, 600);
     tester.view.devicePixelRatio = 1.0;
+  });
+
+  testWidgets('Riwayat: banner offline dan Coba Lagi diam tepat di bawah Top Bar',
+      (tester) async {
+    tester.view.physicalSize = const Size(393, 700);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.physicalSize = const Size(800, 600);
+      tester.view.devicePixelRatio = 1.0;
+    });
+
+    await seedHomeTransactions(12);
+    await auth.signInAs('uid-1', name: 'Andi');
+    await pumpApp(tester);
+    await tester.tap(find.text('Riwayat'));
+    await settle(tester);
+    connectivity.setConnected(false);
+    await settle(tester);
+
+    final topBarBottom = tester.getRect(find.byType(AppTopBar)).bottom;
+    final offlineRect = tester.getRect(find.text('Offline, data terakhir'));
+    expect(offlineRect.top - topBarBottom, lessThan(20));
+    expect(offlineRect.bottom, lessThan(tester.getRect(find.text('Semua')).top));
+
+    await tester.drag(find.byType(ListView).last, const Offset(0, -1600));
+    await settle(tester);
+    expect(tester.getRect(find.text('Offline, data terakhir')), offlineRect);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await settle(tester);
+    connectivity.setConnected(true);
+    txApi.listErrorCode = '500';
+    await tester.pumpWidget(
+      buildTestApp(auth, api, txApi, store, connectivity, savingsApi),
+    );
+    await settle(tester);
+    await tester.tap(find.text('Riwayat'));
+    await settle(tester);
+
+    final errorRect = tester.getRect(find.byType(ErrorBanner).first);
+    final retryRect = tester.getRect(
+      find.widgetWithText(OutlinedButton, 'Coba Lagi'),
+    );
+    expect(
+      errorRect.top - tester.getRect(find.byType(AppTopBar)).bottom,
+      lessThan(20),
+    );
+    expect(retryRect.top, greaterThan(errorRect.bottom));
+    expect(retryRect.bottom, lessThan(tester.getRect(find.text('Semua')).top));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Menabung: banner offline diam tepat di bawah Top Bar',
+      (tester) async {
+    tester.view.physicalSize = const Size(393, 700);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.physicalSize = const Size(800, 600);
+      tester.view.devicePixelRatio = 1.0;
+    });
+
+    for (var i = 0; i < 6; i++) {
+      savingsApi.seedTarget(
+        'uid-1',
+        SavingsTarget(
+          id: 't-banner-$i',
+          name: 'Target $i',
+          targetAmount: 1000000,
+          savedAmount: 100000,
+          createdAt: DateTime(2026, 12, 27),
+        ),
+      );
+    }
+    await auth.signInAs('uid-1', name: 'Andi');
+    await pumpApp(tester);
+    await tester.tap(find.text('Nabung'));
+    await settle(tester);
+    connectivity.setConnected(false);
+    await settle(tester);
+
+    final topBarBottom = tester.getRect(find.byType(AppTopBar)).bottom;
+    final offlineRect = tester.getRect(find.text('Offline, data terakhir'));
+    expect(offlineRect.top - topBarBottom, lessThan(20));
+    expect(
+      offlineRect.bottom,
+      lessThan(tester.getRect(find.text('Total tabungan')).top),
+    );
+
+    await tester.drag(find.byType(ListView).last, const Offset(0, -1600));
+    await settle(tester);
+    expect(tester.getRect(find.text('Offline, data terakhir')), offlineRect);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Statistik: banner offline dan Coba Lagi diam tepat di bawah Top Bar',
+      (tester) async {
+    tester.view.physicalSize = const Size(393, 700);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.physicalSize = const Size(800, 600);
+      tester.view.devicePixelRatio = 1.0;
+    });
+
+    await seedHomeTransactions(12);
+    await auth.signInAs('uid-1', name: 'Andi');
+    await pumpApp(tester);
+    await tester.tap(find.text('Statistik'));
+    await settle(tester);
+    connectivity.setConnected(false);
+    await settle(tester);
+
+    final topBarBottom = tester.getRect(find.byType(AppTopBar)).bottom;
+    final offlineRect = tester.getRect(find.text('Offline, data terakhir'));
+    expect(offlineRect.top - topBarBottom, lessThan(20));
+    expect(offlineRect.bottom, lessThan(tester.getRect(find.text('Per pekan')).top));
+
+    await tester.drag(find.byType(ListView).last, const Offset(0, -1600));
+    await settle(tester);
+    expect(tester.getRect(find.text('Offline, data terakhir')), offlineRect);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await settle(tester);
+    connectivity.setConnected(true);
+    txApi.statisticsErrorCode = '500';
+    await tester.pumpWidget(
+      buildTestApp(auth, api, txApi, store, connectivity, savingsApi),
+    );
+    await settle(tester);
+    await tester.tap(find.text('Statistik'));
+    await settle(tester);
+
+    final errorRect = tester.getRect(find.byType(ErrorBanner).first);
+    final retryRect = tester.getRect(
+      find.widgetWithText(OutlinedButton, 'Coba Lagi'),
+    );
+    expect(
+      errorRect.top - tester.getRect(find.byType(AppTopBar)).bottom,
+      lessThan(20),
+    );
+    expect(retryRect.top, greaterThan(errorRect.bottom));
+    expect(retryRect.bottom, lessThan(tester.getRect(find.text('Per pekan')).top));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Profil: Coba Lagi saat gagal memuat tepat di bawah Top Bar',
+      (tester) async {
+    api.getMeErrorCode = '500';
+    await auth.signInAs('uid-1', name: 'Andi');
+    await pumpApp(tester);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Profil'));
+    await settle(tester);
+
+    final topBarBottom = tester.getRect(find.byType(AppTopBar).last).bottom;
+    final bannerRect = tester.getRect(find.byType(ErrorBanner).last);
+    final retryRect = tester.getRect(
+      find.widgetWithText(OutlinedButton, 'Coba Lagi').last,
+    );
+    expect(bannerRect.top - topBarBottom, lessThan(20));
+    expect(retryRect.top, greaterThan(bannerRect.bottom));
+    expect(tester.takeException(), isNull);
   });
 }
