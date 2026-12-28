@@ -8,7 +8,12 @@ class MainShellScreen extends StatelessWidget {
 
   final StatefulNavigationShell navigationShell;
 
-  void _onTap(int index) {
+  void _onTap(BuildContext context, int index) {
+    if (index == 0) {
+      // Selalu kembali ke root Beranda (termasuk dari /profile).
+      context.go('/');
+      return;
+    }
     navigationShell.goBranch(
       index,
       initialLocation: index == navigationShell.currentIndex,
@@ -25,6 +30,8 @@ class MainShellScreen extends StatelessWidget {
       _NavItem(icon: Icons.savings_outlined, activeIcon: Icons.savings, label: 'Nabung'),
     ];
 
+    final location = GoRouterState.of(context).uri.path;
+    final onProfile = location == '/profile';
     final current = navigationShell.currentIndex;
 
     return Scaffold(
@@ -43,12 +50,12 @@ class MainShellScreen extends StatelessWidget {
             child: Row(
               children: List.generate(items.length, (index) {
                 final item = items[index];
-                final selected = index == current;
+                final selected = !onProfile && index == current;
                 return Expanded(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 2),
                     child: InkWell(
-                      onTap: () => _onTap(index),
+                      onTap: () => _onTap(context, index),
                       borderRadius: BorderRadius.circular(AppDecorations.radius),
                       child: Container(
                         padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),

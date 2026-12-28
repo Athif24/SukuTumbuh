@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/offline/offline_providers.dart';
 import '../../../core/theme/app_colors.dart';
-import '../../reminders/models/reminder_settings.dart';
-import '../../reminders/providers/reminder_providers.dart';
 import '../../../shared/widgets/app_button.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_text_field.dart';
+import '../../../shared/widgets/app_top_bar.dart';
+import '../../../shared/widgets/hard_shadow.dart';
+import '../../reminders/models/reminder_settings.dart';
+import '../../reminders/providers/reminder_providers.dart';
 import '../../auth/data/auth_error_messages.dart';
 import '../../auth/data/form_validators.dart';
 import '../../auth/providers/auth_providers.dart';
@@ -24,14 +27,12 @@ class ProfileScreen extends ConsumerStatefulWidget {
 }
 
 class _ProfileScreenState extends ConsumerState<ProfileScreen> {
-  final _formKey = GlobalKey<FormState>();
-  final _nameController = TextEditingController();
   final _deletePasswordController = TextEditingController();
 
   String? _loadedUid;
-  bool _savingName = false;
   bool _signingOut = false;
   bool _deleting = false;
+  bool _changingPassword = false;
   String? _successMessage;
   String? _errorMessage;
 
@@ -47,31 +48,68 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   @override
   void dispose() {
-    _nameController.dispose();
     _deletePasswordController.dispose();
     super.dispose();
   }
 
-  Future<void> _saveName() async {
-    if (!_formKey.currentState!.validate()) return;
+  void _syncNameFromProfile(Profile? profile) {
+    if (profile != null && profile.firebaseUid != _loadedUid) {
+      _loadedUid = profile.firebaseUid;
+    }
+  }
+
+  Future<void> _showEditNameDialog(String currentName) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (_) => _EditNameDialog(currentName: currentName),
+    );
+
+    if (saved == true && mounted) {
+      setState(() {
+        _successMessage = 'Nama berhasil diperbarui';
+        _errorMessage = null;
+      });
+    }
+  }
+
+  Future<void> _confirmChangePassword(String email) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Ubah kata sandi?'),
+        content: Text(
+          'Kami akan mengirim tautan untuk membuat kata sandi baru ke $email.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Batal'),
+          ),
+          HardShadow(
+            child: FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Kirim'),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
 
     setState(() {
-      _savingName = true;
+      _changingPassword = true;
       _successMessage = null;
       _errorMessage = null;
     });
-
     try {
-      await ref
-          .read(profileControllerProvider.notifier)
-          .updateName(_nameController.text.trim());
+      await ref.read(authRepositoryProvider).sendPasswordResetEmail(email);
       if (!mounted) return;
-      setState(() => _successMessage = 'Nama berhasil diperbarui');
+      setState(() => _successMessage = neutralPasswordResetMessage);
     } catch (error) {
       if (!mounted) return;
       setState(() => _errorMessage = mapAuthError(error));
     } finally {
-      if (mounted) setState(() => _savingName = false);
+      if (mounted) setState(() => _changingPassword = false);
     }
   }
 
@@ -94,9 +132,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               onPressed: () => Navigator.of(dialogContext).pop(false),
               child: const Text('Batal'),
             ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Keluar'),
+            HardShadow(
+              child: FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('Keluar'),
+              ),
             ),
           ],
         ),
@@ -170,9 +210,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               backgroundColor: AppColors.error,
               onPressed: () {
                 if (_deletePasswordController.text.isEmpty) {
-                  setDialogState(
-                    () => dialogError = 'Sandi wajib diisi',
-                  );
+                  setDialogState(() => dialogError = 'Sandi wajib diisi');
                   return;
                 }
                 Navigator.of(dialogContext).pop(true);
@@ -184,7 +222,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     );
 
     final password = _deletePasswordController.text;
-
     if (confirmed != true || !mounted) return;
 
     setState(() {
@@ -214,123 +251,163 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final email = profile?.email ?? currentUser?.email;
     final reminderState = ref.watch(reminderControllerProvider);
 
-    ref.listen<AsyncValue<Profile?>>(
-      profileControllerProvider,
-      (previous, next) {
-        final loaded = next.value;
-        if (loaded != null && loaded.firebaseUid != _loadedUid) {
-          _loadedUid = loaded.firebaseUid;
-          _nameController.text = loaded.name ?? '';
-        }
-      },
-    );
+    // Inisialisasi nama dari state yang sudah ada (perbaikan bug nama kosong).
+    _syncNameFromProfile(profile);
+    ref.listen<AsyncValue<Profile?>>(profileControllerProvider, (previous, next) {
+      _syncNameFromProfile(next.value);
+    });
+
+    final displayName = (profile?.name ?? '').trim();
+    final nameLabel = displayName.isEmpty ? 'Nama belum diisi' : displayName;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Profil')),
+      backgroundColor: AppColors.background,
       body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AppCard(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        'Profil Saya',
-                        style: Theme.of(context).textTheme.displayMedium,
+        child: Column(
+          children: [
+            AppTopBar(
+              title: 'Profil',
+              showBack: true,
+              onBack: () {
+                if (context.canPop()) {
+                  context.pop();
+                } else {
+                  context.go('/');
+                }
+              },
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                children: [
+                  if (profileState.isLoading && profile == null)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 24),
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  else if (profileState.hasError && profile == null) ...[
+                    ErrorBanner(message: mapAuthError(profileState.error!)),
+                    const SizedBox(height: 12),
+                    HardShadow(
+                      child: OutlinedButton(
+                        onPressed: () => ref
+                            .read(profileControllerProvider.notifier)
+                            .load(force: true),
+                        child: const Text('Coba Lagi'),
                       ),
-                      const SizedBox(height: 16),
-                      if (profileState.isLoading)
-                        const Center(child: CircularProgressIndicator())
-                      else if (profileState.hasError) ...[
-                        ErrorBanner(message: mapAuthError(profileState.error!)),
-                        const SizedBox(height: 12),
-                        OutlinedButton(
-                          onPressed: () => ref
-                              .read(profileControllerProvider.notifier)
-                              .load(force: true),
-                          child: const Text('Coba Lagi'),
-                        ),
-                      ] else ...[
-                        Text(
-                          'Email: ${email ?? '-'}',
-                          style: const TextStyle(color: AppColors.border),
-                        ),
-                        const SizedBox(height: 20),
-                        Form(
-                          key: _formKey,
-                          child: AppTextField(
-                            controller: _nameController,
-                            label: 'Nama',
-                            prefixIcon: Icons.person_outline,
-                            validator: validateName,
+                    ),
+                    const SizedBox(height: 12),
+                  ] else
+                    AppCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            nameLabel,
+                            style: const TextStyle(
+                              color: AppColors.border,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 16,
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 16),
-                        AppButton(
-                          label: 'Simpan Nama',
-                          isLoading: _savingName,
-                          onPressed: _savingName ? null : _saveName,
-                        ),
-                      ],
-                    ],
+                          const SizedBox(height: 4),
+                          Text(
+                            email ?? '-',
+                            style: const TextStyle(color: AppColors.border),
+                          ),
+                          const SizedBox(height: 12),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: HardShadow(
+                              child: OutlinedButton(
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 40),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                ),
+                                onPressed: () => _showEditNameDialog(displayName),
+                                child: const Text('Ubah nama'),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  const SizedBox(height: 12),
+                  _DailyReminderSection(
+                    state: reminderState,
+                    onToggleExpense: (enabled) => ref
+                        .read(reminderControllerProvider.notifier)
+                        .setExpenseEnabled(enabled),
+                    onToggleIncome: (enabled) => ref
+                        .read(reminderControllerProvider.notifier)
+                        .setIncomeEnabled(enabled),
+                    onPickExpenseTime: (time) => ref
+                        .read(reminderControllerProvider.notifier)
+                        .setExpenseTime(time),
+                    onPickIncomeTime: (time) => ref
+                        .read(reminderControllerProvider.notifier)
+                        .setIncomeTime(time),
+                    onRequestPermission: () => ref
+                        .read(reminderControllerProvider.notifier)
+                        .requestPermissionFromUser(),
                   ),
-                ),
-                const SizedBox(height: 20),
-                _DailyReminderSection(
-                  state: reminderState,
-                  onToggleExpense: (enabled) => ref
-                      .read(reminderControllerProvider.notifier)
-                      .setExpenseEnabled(enabled),
-                  onToggleIncome: (enabled) => ref
-                      .read(reminderControllerProvider.notifier)
-                      .setIncomeEnabled(enabled),
-                  onPickExpenseTime: (time) => ref
-                      .read(reminderControllerProvider.notifier)
-                      .setExpenseTime(time),
-                  onPickIncomeTime: (time) => ref
-                      .read(reminderControllerProvider.notifier)
-                      .setIncomeTime(time),
-                  onRequestPermission: () => ref
-                      .read(reminderControllerProvider.notifier)
-                      .requestPermissionFromUser(),
-                ),
-                const SizedBox(height: 20),
-                if (_successMessage != null) ...[
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: AppDecorations.card(color: AppColors.goldLight),
-                    child: Text(
-                      _successMessage!,
-                      style: const TextStyle(color: AppColors.primary),
+                  const SizedBox(height: 12),
+                  if (_successMessage != null) ...[
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: AppDecorations.card(color: AppColors.goldLight),
+                      child: Text(
+                        _successMessage!,
+                        style: const TextStyle(color: AppColors.primary),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  if (_errorMessage != null) ...[
+                    ErrorBanner(message: _errorMessage!),
+                    const SizedBox(height: 12),
+                  ],
+                  AppButton(
+                    label: 'Ubah kata sandi',
+                    isLoading: _changingPassword,
+                    onPressed: (email == null || email.isEmpty || _changingPassword)
+                        ? null
+                        : () => _confirmChangePassword(email),
+                  ),
+                  const SizedBox(height: 12),
+                  AppButton(
+                    label: 'Keluar',
+                    isLoading: _signingOut,
+                    backgroundColor: AppColors.border,
+                    foregroundColor: AppColors.surface,
+                    onPressed: _signingOut || _deleting ? null : _signOut,
+                  ),
+                  const SizedBox(height: 12),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      onPressed: email == null || _deleting || _signingOut
+                          ? null
+                          : () => _confirmDelete(email),
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppColors.primary,
+                      ),
+                      child: _deleting
+                          ? const SizedBox(
+                              height: 18,
+                              width: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Text('Hapus akun'),
                     ),
                   ),
-                  const SizedBox(height: 16),
                 ],
-                if (_errorMessage != null) ...[
-                  ErrorBanner(message: _errorMessage!),
-                  const SizedBox(height: 16),
-                ],
-                AppButton(
-                  label: 'Keluar',
-                  isLoading: _signingOut,
-                  onPressed: _signingOut || _deleting ? null : _signOut,
-                ),
-                const SizedBox(height: 12),
-                AppButton(
-                  label: 'Hapus Akun',
-                  isLoading: _deleting,
-                  backgroundColor: AppColors.error,
-                  onPressed: email == null || _deleting || _signingOut
-                      ? null
-                      : () => _confirmDelete(email),
-                ),
-              ],
+              ),
             ),
-          ),
+          ],
         ),
       ),
     );
@@ -378,7 +455,7 @@ class _DailyReminderSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
+        const Text(
           'Pengingat harian',
           style: TextStyle(
             fontFamily: AppFonts.title,
@@ -568,6 +645,91 @@ class _ReminderTimeBox extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _EditNameDialog extends ConsumerStatefulWidget {
+  const _EditNameDialog({required this.currentName});
+
+  final String currentName;
+
+  @override
+  ConsumerState<_EditNameDialog> createState() => _EditNameDialogState();
+}
+
+class _EditNameDialogState extends ConsumerState<_EditNameDialog> {
+  late final TextEditingController _controller;
+  final _formKey = GlobalKey<FormState>();
+  String? _error;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.currentName);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await ref
+          .read(profileControllerProvider.notifier)
+          .updateName(_controller.text.trim());
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = mapAuthError(error);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Ubah nama'),
+      content: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_error != null) ...[
+              ErrorBanner(message: _error!),
+              const SizedBox(height: 12),
+            ],
+            AppTextField(
+              controller: _controller,
+              label: 'Nama',
+              labelAbove: true,
+              validator: validateName,
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Batal'),
+        ),
+        AppButton(
+          label: 'Simpan',
+          isLoading: _saving,
+          onPressed: _saving ? null : _submit,
+        ),
+      ],
     );
   }
 }
