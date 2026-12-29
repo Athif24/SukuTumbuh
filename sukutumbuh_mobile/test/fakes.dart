@@ -264,6 +264,8 @@ class FakeOfflineStore implements OfflineStore {
   final Map<String, SavingsQueueItem> _savingsOutbox = {};
   int _savingsSeq = 0;
   Completer<void>? _txnTail;
+  bool pendingCountShouldFail = false;
+  Completer<void>? pendingCountGate;
 
   String _cacheKey(String uid, String key) => '$uid|$key';
 
@@ -561,8 +563,11 @@ class FakeOfflineStore implements OfflineStore {
   }
 
   @override
-  Future<int> pendingCount(String uid) async =>
-      (await readQueue(uid)).length + (await readSavingsQueue(uid)).length;
+  Future<int> pendingCount(String uid) async {
+    if (pendingCountGate != null) await pendingCountGate!.future;
+    if (pendingCountShouldFail) throw StateError('pendingCount gagal');
+    return (await readQueue(uid)).length + (await readSavingsQueue(uid)).length;
+  }
 
   @override
   Future<void> resetStaleSending(String uid) async {

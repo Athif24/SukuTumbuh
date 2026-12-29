@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sukutumbuh_mobile/features/auth/screens/login_screen.dart';
+import 'package:sukutumbuh_mobile/features/transactions/models/transaction.dart';
 import 'package:sukutumbuh_mobile/shared/widgets/app_button.dart';
 import 'package:sukutumbuh_mobile/shared/widgets/app_text_field.dart';
 
@@ -102,6 +103,129 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Andi'), findsOneWidget);
     expect(find.text('Andi Baru'), findsNothing);
+  });
+
+  group('Konfirmasi Keluar', () {
+    FakeConnectivityGateway? connectivity;
+
+    tearDown(() => connectivity?.dispose());
+
+    Future<void> openProfile(
+      WidgetTester tester, {
+      FakeOfflineStore? store,
+      bool connected = true,
+    }) async {
+      connectivity = FakeConnectivityGateway(connected: connected);
+      await auth.signInAs('uid-1', name: 'Andi');
+      await tester.pumpWidget(buildTestApp(auth, api, txApi, store, connectivity));
+      await settle(tester);
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Profil'));
+      await settleRoute(tester);
+    }
+
+    Finder dialogKeluarButton() => find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.widgetWithText(FilledButton, 'Keluar'),
+        );
+
+    Future<void> tapKeluar(WidgetTester tester) async {
+      await scrollUntilFound(
+        tester,
+        find.widgetWithText(AppButton, 'Keluar'),
+      );
+      await tester.tap(find.widgetWithText(AppButton, 'Keluar'));
+      await settle(tester);
+    }
+
+    testWidgets('Batal menutup dialog tanpa sign out', (tester) async {
+      await openProfile(tester);
+
+      await tapKeluar(tester);
+
+      expect(find.text('Keluar?'), findsOneWidget);
+      expect(find.text('Kamu yakin ingin keluar dari akun ini?'), findsOneWidget);
+      expect(find.text('Batal'), findsOneWidget);
+      expect(dialogKeluarButton(), findsOneWidget);
+
+      await tester.tap(find.text('Batal'));
+      await settleRoute(tester);
+
+      expect(find.text('Keluar?'), findsNothing);
+      expect(auth.calls, isEmpty);
+      expect(location(tester), '/profile');
+    });
+
+    testWidgets('Konfirmasi Keluar memanggil sign out', (tester) async {
+      await openProfile(tester);
+
+      await tapKeluar(tester);
+      await tester.tap(dialogKeluarButton());
+      await settleRoute(tester);
+
+      expect(auth.calls, contains('signOut'));
+      expect(location(tester), '/login');
+    });
+
+    testWidgets('Antrean pending > 0 ditampilkan di dialog Keluar',
+        (tester) async {
+      final store = FakeOfflineStore();
+      await store.enqueue(
+        uid: 'uid-1',
+        id: 'q-1',
+        type: TransactionType.expense,
+        amount: 5000,
+        description: 'Kopi',
+        date: '2026-12-29',
+        now: DateTime(2026, 12, 29),
+      );
+      await openProfile(tester, store: store, connected: false);
+
+      await tapKeluar(tester);
+
+      expect(
+        find.text(
+          'Ada 1 catatan belum terkirim. Catatan tetap tersimpan di HP ini dan dikirim saat kamu masuk lagi.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Batal'));
+      await settleRoute(tester);
+      expect(await store.pendingCount('uid-1'), 1);
+    });
+
+    testWidgets('pendingCount gagal dibaca -> dialog tetap tampil teks default',
+        (tester) async {
+      final store = FakeOfflineStore()..pendingCountShouldFail = true;
+      await openProfile(tester, store: store);
+
+      await tapKeluar(tester);
+
+      expect(find.text('Keluar?'), findsOneWidget);
+      expect(find.text('Kamu yakin ingin keluar dari akun ini?'), findsOneWidget);
+      expect(auth.calls, isEmpty);
+    });
+
+    testWidgets('Ketukan berulang tidak membuka dialog dobel', (tester) async {
+      final store = FakeOfflineStore()..pendingCountGate = Completer<void>();
+      await openProfile(tester, store: store);
+
+      await scrollUntilFound(
+        tester,
+        find.widgetWithText(AppButton, 'Keluar'),
+      );
+      await tester.tap(find.widgetWithText(AppButton, 'Keluar'));
+      await settle(tester);
+      await tester.tap(find.widgetWithText(AppButton, 'Keluar'));
+      await settle(tester);
+
+      store.pendingCountGate!.complete();
+      await settle(tester);
+
+      expect(find.text('Keluar?'), findsOneWidget);
+      await tester.tap(find.text('Batal'));
+      await settleRoute(tester);
+      expect(auth.calls, isEmpty);
+    });
   });
 
   group('Ubah kata sandi di aplikasi', () {

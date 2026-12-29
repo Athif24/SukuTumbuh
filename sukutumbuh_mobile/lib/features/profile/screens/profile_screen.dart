@@ -30,6 +30,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   bool _signingOut = false;
   bool _deleting = false;
+  bool _logoutDialogOpen = false;
   String? _successMessage;
   String? _errorMessage;
 
@@ -70,6 +71,63 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Kata sandi diubah')),
       );
+    }
+  }
+
+  Future<void> _confirmSignOut() async {
+    if (_logoutDialogOpen || _signingOut || _deleting) return;
+    setState(() {
+      _logoutDialogOpen = true;
+      _errorMessage = null;
+    });
+
+    var pendingCount = 0;
+    try {
+      final uid = ref.read(authGatewayProvider).currentUser?.uid;
+      if (uid != null) {
+        pendingCount = await ref.read(offlineStoreProvider).pendingCount(uid);
+      }
+    } catch (_) {
+      pendingCount = 0;
+    }
+
+    if (!mounted) {
+      _logoutDialogOpen = false;
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Keluar?'),
+        content: Text(
+          pendingCount > 0
+              ? 'Ada $pendingCount catatan belum terkirim. Catatan tetap tersimpan di HP ini dan dikirim saat kamu masuk lagi.'
+              : 'Kamu yakin ingin keluar dari akun ini?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Batal'),
+          ),
+          HardShadow(
+            child: FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Keluar'),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (!mounted) {
+      _logoutDialogOpen = false;
+      return;
+    }
+
+    setState(() => _logoutDialogOpen = false);
+    if (confirmed == true) {
+      await _signOut();
     }
   }
 
@@ -333,7 +391,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     isLoading: _signingOut,
                     backgroundColor: AppColors.border,
                     foregroundColor: AppColors.surface,
-                    onPressed: _signingOut || _deleting ? null : _signOut,
+                    onPressed: _signingOut || _deleting || _logoutDialogOpen
+                        ? null
+                        : _confirmSignOut,
                   ),
                   const SizedBox(height: 12),
                   Align(
