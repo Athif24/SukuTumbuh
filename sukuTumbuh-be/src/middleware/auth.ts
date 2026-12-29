@@ -4,6 +4,8 @@ import { HTTPException } from 'hono/http-exception';
 
 import type { db } from '../db/index.js';
 import type { SavingsBatchRunner } from '../db/runner.js';
+import type { PasswordResetMailer } from '../services/password-reset-mailer.js';
+import type { PasswordResetLinkGenerator } from '../services/password-reset.js';
 
 export const GOOGLE_CERTS_URL =
   'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
@@ -42,6 +44,8 @@ export interface AppEnv {
     verifyToken: TokenVerifier;
     getDb: () => Promise<AppDb>;
     getSavingsBatchRunner: () => Promise<SavingsBatchRunner>;
+    passwordResetLinkGenerator: PasswordResetLinkGenerator;
+    passwordResetMailer: PasswordResetMailer;
     firebaseUid: string;
     firebaseClaims: VerifiedFirebaseToken;
   };

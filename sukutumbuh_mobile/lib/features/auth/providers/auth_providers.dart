@@ -6,6 +6,7 @@ import '../../../core/network/dio_client.dart';
 import '../../../core/offline/offline_providers.dart';
 import '../data/auth_gateway.dart';
 import '../data/auth_repository.dart';
+import '../data/password_reset_api.dart';
 import '../../home/data/profile_api.dart';
 import '../../transactions/data/transactions_api.dart';
 import '../../savings/data/savings_api.dart';
@@ -28,6 +29,24 @@ final transactionsApiProvider = Provider<TransactionsApi>(
 
 final savingsApiProvider = Provider<SavingsApi>(
   (ref) => SavingsApi(ref.read(dioProvider)),
+);
+
+final passwordResetApiProvider = Provider<PasswordResetApi>(
+  (ref) => PasswordResetApi(ref.read(dioProvider)),
+);
+
+class PasswordResetCooldownNotifier extends Notifier<DateTime?> {
+  @override
+  DateTime? build() => null;
+
+  void setUntil(DateTime until) => state = until;
+}
+
+/// Non-autoDispose: cooldown tetap berlaku saat berpindah layar
+/// (Lupa sandi -> Masuk -> Lupa sandi lagi) selama sesi ProviderScope hidup.
+final passwordResetCooldownProvider =
+    NotifierProvider<PasswordResetCooldownNotifier, DateTime?>(
+  PasswordResetCooldownNotifier.new,
 );
 
 final authRepositoryProvider = Provider<AuthRepository>(

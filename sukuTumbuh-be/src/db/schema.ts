@@ -108,3 +108,26 @@ export const savingsEntries = pgTable(
     check('savings_entries_note_len', sql`char_length(${table.note}) <= 100`),
   ],
 );
+
+export const passwordResetAttempts = pgTable(
+  'password_reset_attempts',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    emailHash: text('email_hash').notNull(),
+    ipHash: text('ip_hash').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index('password_reset_attempts_email_created_idx').on(
+      table.emailHash,
+      table.createdAt,
+    ),
+    index('password_reset_attempts_ip_created_idx').on(
+      table.ipHash,
+      table.createdAt,
+    ),
+    index('password_reset_attempts_created_idx').on(table.createdAt),
+  ],
+);

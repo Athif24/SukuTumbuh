@@ -31,16 +31,6 @@ class AuthRepository {
     await _profileApi.patchName(name);
   }
 
-  Future<void> sendPasswordResetEmail(String email) async {
-    try {
-      await _auth.sendPasswordResetEmail(email: email);
-    } on AuthFailure catch (e) {
-      // Pesan netral: jangan membocorkan apakah email terdaftar.
-      if (e.code == 'user-not-found') return;
-      rethrow;
-    }
-  }
-
   Future<void> changePassword({
     required String currentPassword,
     required String newPassword,

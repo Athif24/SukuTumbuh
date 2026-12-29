@@ -6,6 +6,7 @@ import 'package:sukutumbuh_mobile/core/offline/connectivity_gateway.dart';
 import 'package:sukutumbuh_mobile/features/reminders/data/reminder_notification_gateway.dart';
 import 'package:sukutumbuh_mobile/core/offline/offline_store.dart';
 import 'package:sukutumbuh_mobile/features/auth/data/auth_gateway.dart';
+import 'package:sukutumbuh_mobile/features/auth/data/password_reset_api.dart';
 import 'package:sukutumbuh_mobile/features/home/data/profile_api.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/offline_snapshot.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/queued_transaction.dart';
@@ -86,7 +87,6 @@ class FakeAuthGateway implements AuthGateway {
 
   String? signInErrorCode;
   String? registerErrorCode;
-  String? sendResetErrorCode;
   String? reauthenticateErrorCode;
   Completer<void>? reauthenticateGate;
 
@@ -144,12 +144,6 @@ class FakeAuthGateway implements AuthGateway {
   }
 
   @override
-  Future<void> sendPasswordResetEmail({required String email}) async {
-    calls.add('sendPasswordResetEmail');
-    if (sendResetErrorCode != null) throw AuthFailure(sendResetErrorCode!);
-  }
-
-  @override
   Future<void> reauthenticate({
     required String email,
     required String password,
@@ -168,6 +162,18 @@ class FakeAuthGateway implements AuthGateway {
   }
 
   void dispose() => _controller.close();
+}
+
+class FakePasswordResetApi implements PasswordResetApi {
+  final List<String> calls = [];
+
+  BackendFailure? failure;
+
+  @override
+  Future<void> sendPasswordResetEmail(String email) async {
+    calls.add('POST /api/auth/forgot-password:$email');
+    if (failure != null) throw failure!;
+  }
 }
 
 class FakeProfileApi implements ProfileApi {
