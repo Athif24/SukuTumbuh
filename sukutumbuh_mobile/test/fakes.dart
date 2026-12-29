@@ -39,10 +39,16 @@ class FakeAuthUser implements AppAuthUser {
 
   bool deleteShouldFail = false;
   String? deleteFailureCode;
+  String? updatePasswordErrorCode;
+  String? getIdTokenErrorCode;
+  bool passwordUpdated = false;
 
   @override
   Future<String?> getIdToken([bool forceRefresh = false]) async {
     calls.add(forceRefresh ? 'getIdToken(force)' : 'getIdToken');
+    if (getIdTokenErrorCode != null) {
+      throw AuthFailure(getIdTokenErrorCode!);
+    }
     return 'fake-token-$uid';
   }
 
@@ -50,6 +56,15 @@ class FakeAuthUser implements AppAuthUser {
   Future<void> updateDisplayName(String? name) async {
     calls.add('updateDisplayName:$name');
     displayName = name;
+  }
+
+  @override
+  Future<void> updatePassword(String newPassword) async {
+    calls.add('updatePassword');
+    if (updatePasswordErrorCode != null) {
+      throw AuthFailure(updatePasswordErrorCode!);
+    }
+    passwordUpdated = true;
   }
 
   @override
@@ -73,6 +88,7 @@ class FakeAuthGateway implements AuthGateway {
   String? registerErrorCode;
   String? sendResetErrorCode;
   String? reauthenticateErrorCode;
+  Completer<void>? reauthenticateGate;
 
   @override
   AppAuthUser? get currentUser => _current;
@@ -139,6 +155,7 @@ class FakeAuthGateway implements AuthGateway {
     required String password,
   }) async {
     calls.add('reauthenticate');
+    if (reauthenticateGate != null) await reauthenticateGate!.future;
     if (reauthenticateErrorCode != null) {
       throw AuthFailure(reauthenticateErrorCode!);
     }
@@ -247,6 +264,8 @@ class FakeOfflineStore implements OfflineStore {
   final Map<String, SavingsQueueItem> _savingsOutbox = {};
   int _savingsSeq = 0;
   Completer<void>? _txnTail;
+  bool pendingCountShouldFail = false;
+  Completer<void>? pendingCountGate;
 
   String _cacheKey(String uid, String key) => '$uid|$key';
 
@@ -544,8 +563,11 @@ class FakeOfflineStore implements OfflineStore {
   }
 
   @override
-  Future<int> pendingCount(String uid) async =>
-      (await readQueue(uid)).length + (await readSavingsQueue(uid)).length;
+  Future<int> pendingCount(String uid) async {
+    if (pendingCountGate != null) await pendingCountGate!.future;
+    if (pendingCountShouldFail) throw StateError('pendingCount gagal');
+    return (await readQueue(uid)).length + (await readSavingsQueue(uid)).length;
+  }
 
   @override
   Future<void> resetStaleSending(String uid) async {

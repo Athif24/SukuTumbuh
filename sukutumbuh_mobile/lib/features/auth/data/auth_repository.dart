@@ -41,6 +41,25 @@ class AuthRepository {
     }
   }
 
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final user = _auth.currentUser;
+    final email = user?.email;
+    if (user == null || email == null || email.isEmpty) {
+      throw const AuthFailure('requires-recent-login');
+    }
+
+    await _auth.reauthenticate(email: email, password: currentPassword);
+    await user.updatePassword(newPassword);
+    try {
+      await user.getIdToken(true);
+    } catch (_) {
+      // updatePassword sudah berhasil; kegagalan refresh token diabaikan.
+    }
+  }
+
   Future<Profile> updateName(String name) async {
     final profile = await _profileApi.patchName(name);
     final user = _auth.currentUser;

@@ -47,6 +47,28 @@ String mapAuthError(Object error) {
   return 'Terjadi kesalahan. Silakan coba lagi';
 }
 
+String mapChangePasswordError(Object error) {
+  if (error is AuthFailure) {
+    switch (error.code) {
+      case 'invalid-credential':
+      case 'wrong-password':
+        return 'Kata sandi lama salah';
+      case 'weak-password':
+        return 'Sandi terlalu lemah (minimal 6 karakter)';
+      case 'too-many-requests':
+        return 'Terlalu banyak percobaan. Coba lagi nanti';
+      case 'network-request-failed':
+        return 'Koneksi internet gagal. Periksa jaringan Anda';
+      case 'requires-recent-login':
+        return 'Sesi Anda terlalu lama. Silakan masuk kembali lalu coba lagi';
+      default:
+        return 'Terjadi kesalahan. Silakan coba lagi';
+    }
+  }
+
+  return 'Terjadi kesalahan. Silakan coba lagi';
+}
+
 String accountDeleteFailureMessage(String? authErrorCode) {
   if (authErrorCode == 'requires-recent-login') {
     return 'Profil di server sudah dihapus, tetapi sesi Anda terlalu lama untuk '

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/offline/offline_providers.dart';
 import '../../../core/theme/app_colors.dart';
@@ -29,7 +30,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   bool _signingOut = false;
   bool _deleting = false;
-  bool _changingPassword = false;
+  bool _logoutDialogOpen = false;
   String? _successMessage;
   String? _errorMessage;
 
@@ -63,13 +64,46 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     }
   }
 
-  Future<void> _confirmChangePassword(String email) async {
+  Future<void> _openChangePassword() async {
+    final changed = await context.push<bool>('/profile/password');
+    if (changed == true && mounted) {
+      setState(() => _errorMessage = null);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Kata sandi diubah')),
+      );
+    }
+  }
+
+  Future<void> _confirmSignOut() async {
+    if (_logoutDialogOpen || _signingOut || _deleting) return;
+    setState(() {
+      _logoutDialogOpen = true;
+      _errorMessage = null;
+    });
+
+    var pendingCount = 0;
+    try {
+      final uid = ref.read(authGatewayProvider).currentUser?.uid;
+      if (uid != null) {
+        pendingCount = await ref.read(offlineStoreProvider).pendingCount(uid);
+      }
+    } catch (_) {
+      pendingCount = 0;
+    }
+
+    if (!mounted) {
+      _logoutDialogOpen = false;
+      return;
+    }
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Ubah kata sandi?'),
+        title: const Text('Keluar?'),
         content: Text(
-          'Kami akan mengirim tautan untuk membuat kata sandi baru ke $email.',
+          pendingCount > 0
+              ? 'Ada $pendingCount catatan belum terkirim. Catatan tetap tersimpan di HP ini dan dikirim saat kamu masuk lagi.'
+              : 'Kamu yakin ingin keluar dari akun ini?',
         ),
         actions: [
           TextButton(
@@ -79,28 +113,21 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           HardShadow(
             child: FilledButton(
               onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Kirim'),
+              child: const Text('Keluar'),
             ),
           ),
         ],
       ),
     );
-    if (confirmed != true || !mounted) return;
 
-    setState(() {
-      _changingPassword = true;
-      _successMessage = null;
-      _errorMessage = null;
-    });
-    try {
-      await ref.read(authRepositoryProvider).sendPasswordResetEmail(email);
-      if (!mounted) return;
-      setState(() => _successMessage = neutralPasswordResetMessage);
-    } catch (error) {
-      if (!mounted) return;
-      setState(() => _errorMessage = mapAuthError(error));
-    } finally {
-      if (mounted) setState(() => _changingPassword = false);
+    if (!mounted) {
+      _logoutDialogOpen = false;
+      return;
+    }
+
+    setState(() => _logoutDialogOpen = false);
+    if (confirmed == true) {
+      await _signOut();
     }
   }
 
@@ -354,10 +381,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   ],
                   AppButton(
                     label: 'Ubah kata sandi',
-                    isLoading: _changingPassword,
-                    onPressed: (email == null || email.isEmpty || _changingPassword)
+                    onPressed: (email == null || email.isEmpty || _signingOut || _deleting)
                         ? null
-                        : () => _confirmChangePassword(email),
+                        : _openChangePassword,
                   ),
                   const SizedBox(height: 12),
                   AppButton(
@@ -365,7 +391,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     isLoading: _signingOut,
                     backgroundColor: AppColors.border,
                     foregroundColor: AppColors.surface,
-                    onPressed: _signingOut || _deleting ? null : _signOut,
+                    onPressed: _signingOut || _deleting || _logoutDialogOpen
+                        ? null
+                        : _confirmSignOut,
                   ),
                   const SizedBox(height: 12),
                   Align(

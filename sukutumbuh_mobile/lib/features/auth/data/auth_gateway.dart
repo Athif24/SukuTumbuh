@@ -9,6 +9,7 @@ abstract class AppAuthUser {
 
   Future<String?> getIdToken([bool forceRefresh = false]);
   Future<void> updateDisplayName(String? displayName);
+  Future<void> updatePassword(String newPassword);
   Future<void> delete();
 }
 
@@ -83,6 +84,15 @@ class FirebaseAuthUser implements AppAuthUser {
   @override
   Future<void> updateDisplayName(String? displayName) =>
       _user.updateDisplayName(displayName);
+
+  @override
+  Future<void> updatePassword(String newPassword) async {
+    try {
+      await _user.updatePassword(newPassword);
+    } on FirebaseAuthException catch (e) {
+      throw AuthFailure(e.code);
+    }
+  }
 
   @override
   Future<void> delete() => _user.delete();

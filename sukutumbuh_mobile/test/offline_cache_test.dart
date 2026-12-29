@@ -191,6 +191,14 @@ void main() {
     await scrollUntilFound(tester, find.widgetWithText(AppButton, 'Keluar'));
     await tester.tap(find.widgetWithText(AppButton, 'Keluar'));
     await settle(tester);
+    expect(find.text('Keluar?'), findsOneWidget);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.widgetWithText(FilledButton, 'Keluar'),
+      ),
+    );
+    await settle(tester);
     expect(location(tester), '/login');
     expect(await store.readSnapshot('uid-1'), isNotNull);
 
