@@ -27,8 +27,6 @@ abstract class AuthGateway {
     required String password,
   });
 
-  Future<void> sendPasswordResetEmail({required String email});
-
   Future<void> reauthenticate({
     required String email,
     required String password,
@@ -48,6 +46,7 @@ class BackendFailure implements Exception {
     this.statusCode,
     this.errorCode,
     this.errorMessage,
+    this.retryAfter,
   ]);
 
   final int? statusCode;
@@ -55,6 +54,8 @@ class BackendFailure implements Exception {
   /// `INSUFFICIENT_SAVINGS`). Dipakai untuk membedakan 409 pada antrean.
   final String? errorCode;
   final String? errorMessage;
+  /// Sisa tunggu (detik) dari body 429 `/api/auth/forgot-password`.
+  final int? retryAfter;
 }
 
 class AccountDeleteFailure implements Exception {
@@ -141,15 +142,6 @@ class FirebaseAuthGateway implements AuthGateway {
         password: password,
       );
       return FirebaseAuthUser(credential.user!);
-    } on FirebaseAuthException catch (e) {
-      throw AuthFailure(e.code);
-    }
-  }
-
-  @override
-  Future<void> sendPasswordResetEmail({required String email}) async {
-    try {
-      await _firebaseAuth.sendPasswordResetEmail(email: email);
     } on FirebaseAuthException catch (e) {
       throw AuthFailure(e.code);
     }

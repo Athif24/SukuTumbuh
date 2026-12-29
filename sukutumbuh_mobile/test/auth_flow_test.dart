@@ -1,8 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:sukutumbuh_mobile/features/auth/data/auth_error_messages.dart';
+import 'package:sukutumbuh_mobile/features/auth/data/auth_gateway.dart';
+import 'package:sukutumbuh_mobile/features/auth/providers/auth_providers.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/transaction.dart';
 import 'package:sukutumbuh_mobile/shared/widgets/app_button.dart';
 import 'package:sukutumbuh_mobile/shared/widgets/app_text_field.dart';
@@ -23,6 +27,9 @@ String location(WidgetTester tester) =>
         .state
         .matchedLocation;
 
+ProviderContainer containerOf(WidgetTester tester) =>
+    ProviderScope.containerOf(tester.element(find.byType(MaterialApp)));
+
 void main() {
   late FakeAuthGateway auth;
   late FakeProfileApi api;
@@ -38,6 +45,9 @@ void main() {
     auth.dispose();
     await Future<void>.delayed(Duration.zero);
   });
+
+  Widget buildResetApp(FakePasswordResetApi resetApi) =>
+      buildTestApp(auth, api, txApi, null, null, null, null, resetApi);
 
   group('Revisi 1 — alur Daftar tidak terikat widget & profil dimuat ulang',
       () {
@@ -233,24 +243,166 @@ void main() {
       expect(location(tester), '/login');
     });
 
-    testWidgets('Lupa Sandi memakai pesan netral walau email tidak terdaftar',
+    testWidgets('Lupa Sandi memanggil backend & kotak sukses persis dari aplikasi',
         (tester) async {
-      auth.sendResetErrorCode = 'user-not-found';
-      await tester.pumpWidget(buildTestApp(auth, api, txApi));
+      final resetApi = FakePasswordResetApi();
+      await tester.pumpWidget(
+        buildResetApp(resetApi),
+      );
       await settle(tester);
       await tester.tap(find.text('Lupa sandi?'));
       await settle(tester);
 
       await tester.enterText(field('Email'), 'tidakada@example.com');
-      await scrollUntilFound(tester, find.widgetWithText(AppButton, 'Kirim tautan'));
+      await scrollUntilFound(
+        tester,
+        find.widgetWithText(AppButton, 'Kirim tautan'),
+      );
       await tester.tap(find.widgetWithText(AppButton, 'Kirim tautan'));
       await settle(tester);
 
       expect(
-        find.text('Jika email terdaftar, tautan reset akan dikirim'),
+        neutralPasswordResetMessage,
+        'Jika email terdaftar, tautan sudah dikirim. Cek Kotak Masuk dan folder Spam. Kalau ada di Spam, tandai "Bukan spam".',
+      );
+      expect(find.text(neutralPasswordResetMessage), findsOneWidget);
+      expect(
+        resetApi.calls,
+        ['POST /api/auth/forgot-password:tidakada@example.com'],
+      );
+      expect(auth.calls, isEmpty);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+    });
+
+    testWidgets('Cooldown Lupa Sandi bertahan lintas navigasi & tombol nonaktif',
+        (tester) async {
+      final resetApi = FakePasswordResetApi();
+      await tester.pumpWidget(
+        buildResetApp(resetApi),
+      );
+      await settle(tester);
+      await tester.tap(find.text('Lupa sandi?'));
+      await settle(tester);
+
+      await tester.enterText(field('Email'), 'andi@example.com');
+      await scrollUntilFound(
+        tester,
+        find.widgetWithText(AppButton, 'Kirim tautan'),
+      );
+      await tester.tap(find.widgetWithText(AppButton, 'Kirim tautan'));
+      await settle(tester);
+
+      Finder cooldownButton() => find.byWidgetPredicate(
+            (widget) =>
+                widget is AppButton &&
+                widget.label.startsWith('Kirim ulang ('),
+          );
+      expect(cooldownButton(), findsOneWidget);
+      final firstButton = tester.widget<AppButton>(cooldownButton());
+      expect(firstButton.onPressed, isNull);
+      expect(firstButton.isLoading, isFalse);
+
+      // Keluar ke Login lalu masuk lagi ke Lupa sandi: cooldown tetap aktif
+      // karena disimpan di ProviderScope (non-autoDispose), bukan di widget.
+      await tester.tap(find.text('Kembali ke Masuk'));
+      await settleRoute(tester);
+      expect(location(tester), '/login');
+      await tester.tap(find.text('Lupa sandi?'));
+      await settleRoute(tester);
+
+      expect(cooldownButton(), findsOneWidget);
+      final reopenedButton = tester.widget<AppButton>(cooldownButton());
+      expect(reopenedButton.onPressed, isNull);
+      expect(reopenedButton.isLoading, isFalse);
+      await tester.tap(cooldownButton());
+      await settle(tester);
+      expect(resetApi.calls, hasLength(1));
+
+      // Setelah masa tunggu habis, tombol aktif kembali dan bisa mengirim lagi.
+      // `DateTime.now()` memakai waktu nyata (bukan fake clock flutter_test),
+      // jadi masa tunggu disimulasikan lewat state provider.
+      containerOf(tester)
+          .read(passwordResetCooldownProvider.notifier)
+          .setUntil(DateTime.now().subtract(const Duration(seconds: 1)));
+      await tester.pump(const Duration(seconds: 2));
+      await settle(tester);
+      final idleButton = tester.widget<AppButton>(
+        find.widgetWithText(AppButton, 'Kirim tautan'),
+      );
+      expect(idleButton.onPressed, isNotNull);
+      await tester.enterText(field('Email'), 'andi@example.com');
+      await scrollUntilFound(
+        tester,
+        find.widgetWithText(AppButton, 'Kirim tautan'),
+      );
+      await tester.tap(find.widgetWithText(AppButton, 'Kirim tautan'));
+      await settle(tester);
+      expect(resetApi.calls, hasLength(2));
+    });
+
+    testWidgets('429 dengan retryAfter mengaktifkan cooldown & pesan error',
+        (tester) async {
+      final resetApi = FakePasswordResetApi()
+        ..failure = const BackendFailure(
+          429,
+          null,
+          'Terlalu banyak permintaan. Silakan coba lagi nanti.',
+          42,
+        );
+      await tester.pumpWidget(
+        buildResetApp(resetApi),
+      );
+      await settle(tester);
+      await tester.tap(find.text('Lupa sandi?'));
+      await settle(tester);
+
+      await tester.enterText(field('Email'), 'andi@example.com');
+      await scrollUntilFound(
+        tester,
+        find.widgetWithText(AppButton, 'Kirim tautan'),
+      );
+      await tester.tap(find.widgetWithText(AppButton, 'Kirim tautan'));
+      await settle(tester);
+
+      expect(
+        find.text('Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi'),
         findsOneWidget,
       );
-      expect(auth.calls, contains('sendPasswordResetEmail'));
+      expect(find.text(neutralPasswordResetMessage), findsNothing);
+      final button = tester.widget<AppButton>(
+        find.widgetWithText(AppButton, 'Kirim ulang (42)'),
+      );
+      expect(button.onPressed, isNull);
+      expect(button.isLoading, isFalse);
+    });
+
+    testWidgets('Error 500 tidak mengaktifkan cooldown', (tester) async {
+      final resetApi = FakePasswordResetApi()
+        ..failure = const BackendFailure(500, null, 'Internal Server Error');
+      await tester.pumpWidget(
+        buildResetApp(resetApi),
+      );
+      await settle(tester);
+      await tester.tap(find.text('Lupa sandi?'));
+      await settle(tester);
+
+      await tester.enterText(field('Email'), 'andi@example.com');
+      await scrollUntilFound(
+        tester,
+        find.widgetWithText(AppButton, 'Kirim tautan'),
+      );
+      await tester.tap(find.widgetWithText(AppButton, 'Kirim tautan'));
+      await settle(tester);
+
+      expect(
+        find.text('Gagal menghubungi server. Coba lagi nanti'),
+        findsOneWidget,
+      );
+      final button = tester.widget<AppButton>(
+        find.widgetWithText(AppButton, 'Kirim tautan'),
+      );
+      expect(button.onPressed, isNotNull);
+      expect(button.isLoading, isFalse);
     });
 
     testWidgets('Login -> Lupa sandi -> back (icon & system) kembali ke Login',

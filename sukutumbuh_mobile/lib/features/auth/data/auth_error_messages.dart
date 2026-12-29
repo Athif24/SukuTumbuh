@@ -1,7 +1,8 @@
 import 'auth_gateway.dart';
 
+/// Ditentukan di aplikasi (tidak bergantung pada `message` dari server).
 const String neutralPasswordResetMessage =
-    'Jika email terdaftar, tautan reset akan dikirim';
+    'Jika email terdaftar, tautan sudah dikirim. Cek Kotak Masuk dan folder Spam. Kalau ada di Spam, tandai "Bukan spam".';
 
 String mapAuthError(Object error) {
   if (error is AccountDeleteFailure) return error.message;
@@ -40,6 +41,9 @@ String mapAuthError(Object error) {
     }
     if (error.statusCode == 404) {
       return 'Profil tidak ditemukan. Silakan masuk kembali';
+    }
+    if (error.statusCode == 429) {
+      return 'Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi';
     }
     return 'Gagal menghubungi server. Coba lagi nanti';
   }

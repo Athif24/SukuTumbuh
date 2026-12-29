@@ -17,6 +17,7 @@ Widget buildTestApp(
   FakeConnectivityGateway? connectivity,
   FakeSavingsApi? savingsApi,
   FakeReminderNotificationGateway? reminderGateway,
+  FakePasswordResetApi? passwordResetApi,
 ]) {
   return ProviderScope(
     overrides: [
@@ -29,6 +30,9 @@ Widget buildTestApp(
         transactionsApi ?? FakeTransactionsApi(auth),
       ),
       savingsApiProvider.overrideWithValue(savingsApi ?? FakeSavingsApi(auth)),
+      passwordResetApiProvider.overrideWithValue(
+        passwordResetApi ?? FakePasswordResetApi(),
+      ),
       offlineStoreProvider.overrideWithValue(offlineStore ?? FakeOfflineStore()),
       connectivityGatewayProvider.overrideWithValue(
         connectivity ?? FakeConnectivityGateway(),
