@@ -39,10 +39,16 @@ class FakeAuthUser implements AppAuthUser {
 
   bool deleteShouldFail = false;
   String? deleteFailureCode;
+  String? updatePasswordErrorCode;
+  String? getIdTokenErrorCode;
+  String? lastPasswordUpdate;
 
   @override
   Future<String?> getIdToken([bool forceRefresh = false]) async {
     calls.add(forceRefresh ? 'getIdToken(force)' : 'getIdToken');
+    if (getIdTokenErrorCode != null) {
+      throw AuthFailure(getIdTokenErrorCode!);
+    }
     return 'fake-token-$uid';
   }
 
@@ -50,6 +56,15 @@ class FakeAuthUser implements AppAuthUser {
   Future<void> updateDisplayName(String? name) async {
     calls.add('updateDisplayName:$name');
     displayName = name;
+  }
+
+  @override
+  Future<void> updatePassword(String newPassword) async {
+    calls.add('updatePassword');
+    if (updatePasswordErrorCode != null) {
+      throw AuthFailure(updatePasswordErrorCode!);
+    }
+    lastPasswordUpdate = newPassword;
   }
 
   @override
