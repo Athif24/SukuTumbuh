@@ -21,6 +21,7 @@ class AppTextField extends StatefulWidget {
     this.readOnly = false,
     this.onTap,
     this.maxLines = 1,
+    this.labelAbove = false,
   });
 
   final TextEditingController controller;
@@ -38,6 +39,9 @@ class AppTextField extends StatefulWidget {
   final bool readOnly;
   final VoidCallback? onTap;
   final int maxLines;
+  /// Jika true, label ditampilkan tebal di atas field (tanpa label mengambang
+  /// dan tanpa ikon prefix). Default false agar layar lama tidak berubah.
+  final bool labelAbove;
 
   @override
   State<AppTextField> createState() => _AppTextFieldState();
@@ -49,8 +53,7 @@ class _AppTextFieldState extends State<AppTextField> {
   @override
   Widget build(BuildContext context) {
     final obscure = widget.obscureText && !_showPassword;
-
-    return TextFormField(
+    final field = TextFormField(
       controller: widget.controller,
       validator: widget.validator,
       obscureText: obscure,
@@ -64,9 +67,9 @@ class _AppTextFieldState extends State<AppTextField> {
       maxLines: widget.maxLines,
       style: const TextStyle(color: AppColors.border),
       decoration: InputDecoration(
-        labelText: widget.label,
+        labelText: widget.labelAbove ? null : widget.label,
         hintText: widget.hint,
-        prefixIcon: widget.prefixIcon == null
+        prefixIcon: widget.labelAbove || widget.prefixIcon == null
             ? null
             : Icon(widget.prefixIcon, color: AppColors.border),
         suffixIcon: widget.obscureText
@@ -80,6 +83,24 @@ class _AppTextFieldState extends State<AppTextField> {
               )
             : widget.suffixIcon,
       ),
+    );
+
+    if (!widget.labelAbove) return field;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          widget.label,
+          style: const TextStyle(
+            color: AppColors.border,
+            fontWeight: FontWeight.w700,
+            fontSize: 14,
+          ),
+        ),
+        const SizedBox(height: 8),
+        field,
+      ],
     );
   }
 }

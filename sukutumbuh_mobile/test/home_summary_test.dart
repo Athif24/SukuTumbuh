@@ -130,9 +130,14 @@ void main() {
 
     await tester.pumpWidget(buildTestApp(auth, api, txApi));
     await settle(tester);
+    await scrollUntilFound(tester, find.byType(ErrorBanner));
 
     expect(find.byType(ErrorBanner), findsOneWidget);
     expect(find.text('Gagal menghubungi server. Coba lagi nanti'), findsOneWidget);
+    await scrollUntilFound(
+      tester,
+      find.widgetWithText(OutlinedButton, 'Coba Lagi'),
+    );
     expect(find.widgetWithText(OutlinedButton, 'Coba Lagi'), findsOneWidget);
     expect(find.text('Belum ada catatan'), findsNothing);
     expect(find.text('—'), findsNWidgets(4));
@@ -170,6 +175,7 @@ void main() {
       txApi.calls.where((c) => c == 'GET /transactions?type=all&limit=5').length,
       recentBefore + 1,
     );
+    await scrollUntilFound(tester, find.text('Kopi'));
     expect(find.text('Kopi'), findsWidgets);
     expect(find.text('Rp10.000'), findsWidgets);
     expect(tester.takeException(), isNull);
@@ -182,8 +188,13 @@ void main() {
 
     await tester.pumpWidget(buildTestApp(auth, api, txApi));
     await settle(tester);
+    await scrollUntilFound(tester, find.byType(ErrorBanner));
 
     expect(find.byType(ErrorBanner), findsOneWidget);
+    await scrollUntilFound(
+      tester,
+      find.widgetWithText(OutlinedButton, 'Coba Lagi'),
+    );
     expect(find.widgetWithText(OutlinedButton, 'Coba Lagi'), findsOneWidget);
     expect(find.text('Belum ada catatan'), findsNothing);
     expect(find.text('Rp0'), findsNWidgets(4));

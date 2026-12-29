@@ -8,7 +8,12 @@ class MainShellScreen extends StatelessWidget {
 
   final StatefulNavigationShell navigationShell;
 
-  void _onTap(int index) {
+  void _onTap(BuildContext context, int index) {
+    if (index == 0) {
+      // Selalu kembali ke root Beranda (termasuk dari /profile).
+      context.go('/');
+      return;
+    }
     navigationShell.goBranch(
       index,
       initialLocation: index == navigationShell.currentIndex,
@@ -25,67 +30,76 @@ class MainShellScreen extends StatelessWidget {
       _NavItem(icon: Icons.savings_outlined, activeIcon: Icons.savings, label: 'Nabung'),
     ];
 
+    final location = GoRouterState.of(context).uri.path;
+    final onProfile = location == '/profile';
     final current = navigationShell.currentIndex;
+    final atBeranda = current == 0 && !onProfile;
 
-    return Scaffold(
-      body: navigationShell,
-      bottomNavigationBar: Container(
-        decoration: const BoxDecoration(
-          color: AppColors.surface,
-          border: Border(
-            top: BorderSide(color: AppColors.border, width: 2),
+    return PopScope(
+      canPop: atBeranda,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !atBeranda) context.go('/');
+      },
+      child: Scaffold(
+        body: navigationShell,
+        bottomNavigationBar: Container(
+          decoration: const BoxDecoration(
+            color: AppColors.surface,
+            border: Border(
+              top: BorderSide(color: AppColors.border, width: 2),
+            ),
           ),
-        ),
-        child: SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-            child: Row(
-              children: List.generate(items.length, (index) {
-                final item = items[index];
-                final selected = index == current;
-                return Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 2),
-                    child: InkWell(
-                      onTap: () => _onTap(index),
-                      borderRadius: BorderRadius.circular(AppDecorations.radius),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-                        decoration: BoxDecoration(
-                          color: selected ? AppColors.primary : Colors.transparent,
-                          borderRadius: BorderRadius.circular(AppDecorations.radius),
-                          border: Border.all(
-                            color: selected ? AppColors.border : Colors.transparent,
-                            width: selected ? 1.5 : 0,
-                          ),
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              selected ? item.activeIcon : item.icon,
-                              size: 22,
-                              color: selected ? Colors.white : AppColors.border,
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+              child: Row(
+                children: List.generate(items.length, (index) {
+                  final item = items[index];
+                  final selected = !onProfile && index == current;
+                  return Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      child: InkWell(
+                        onTap: () => _onTap(context, index),
+                        borderRadius: BorderRadius.circular(AppDecorations.radius),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                          decoration: BoxDecoration(
+                            color: selected ? AppColors.primary : Colors.transparent,
+                            borderRadius: BorderRadius.circular(AppDecorations.radius),
+                            border: Border.all(
+                              color: selected ? AppColors.border : Colors.transparent,
+                              width: selected ? 1.5 : 0,
                             ),
-                            const SizedBox(height: 4),
-                            Text(
-                              item.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w600,
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                selected ? item.activeIcon : item.icon,
+                                size: 22,
                                 color: selected ? Colors.white : AppColors.border,
                               ),
-                            ),
-                          ],
+                              const SizedBox(height: 4),
+                              Text(
+                                item.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w600,
+                                  color: selected ? Colors.white : AppColors.border,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                );
-              }),
+                  );
+                }),
+              ),
             ),
           ),
         ),

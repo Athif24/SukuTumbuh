@@ -79,15 +79,17 @@ class ProfileController extends Notifier<AsyncValue<Profile?>> {
     final uid = ref.read(authGatewayProvider).currentUser?.uid;
     if (uid == null) return;
 
-    state = const AsyncLoading<Profile?>();
+    final previous = state.value;
     try {
       final profile = await ref.read(authRepositoryProvider).updateName(name);
       if (ref.read(authGatewayProvider).currentUser?.uid != uid) return;
       _loadedUid = uid;
       state = AsyncData<Profile?>(profile);
-    } catch (error, stackTrace) {
+    } catch (error) {
       if (ref.read(authGatewayProvider).currentUser?.uid != uid) return;
-      state = AsyncError<Profile?>(error, stackTrace);
+      // Pertahankan nama/profil lama saat gagal agar UI tidak kosong.
+      state = AsyncData<Profile?>(previous);
+      rethrow;
     }
   }
 

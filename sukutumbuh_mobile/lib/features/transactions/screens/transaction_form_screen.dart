@@ -9,6 +9,8 @@ import '../../../core/utils/date_formatter.dart';
 import '../../../shared/widgets/app_button.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_text_field.dart';
+import '../../../shared/widgets/app_top_bar.dart';
+import '../../../shared/widgets/hard_shadow.dart';
 import '../../auth/providers/auth_providers.dart';
 import '../../auth/screens/login_screen.dart';
 import '../models/transaction.dart';
@@ -179,8 +181,7 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
     final submitLabel =
         isIncome ? 'Simpan pemasukan' : 'Simpan pengeluaran';
 
-    final content = SafeArea(
-      child: Align(
+    final content = Align(
         alignment: Alignment.topCenter,
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
@@ -191,12 +192,6 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(
-                    title,
-                    style: Theme.of(context).textTheme.headlineLarge,
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 16),
                   AppCard(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -277,10 +272,12 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
                         ),
                         if (widget.isEdit) ...[
                           const SizedBox(height: 12),
-                          OutlinedButton(
-                            onPressed:
-                                _submitting ? null : () => context.pop(false),
-                            child: const Text('Batal'),
+                          HardShadow(
+                            child: OutlinedButton(
+                              onPressed:
+                                  _submitting ? null : () => context.pop(false),
+                              child: const Text('Batal'),
+                            ),
                           ),
                         ],
                       ],
@@ -291,17 +288,23 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
             ),
           ),
         ),
+      );
+
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      body: SafeArea(
+        child: Column(
+          children: [
+            AppTopBar(
+              title: title,
+              showBack: widget.isEdit,
+              onBack: widget.isEdit ? () => context.pop(false) : null,
+            ),
+            Expanded(child: content),
+          ],
+        ),
       ),
     );
-
-    if (widget.isEdit) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('Ubah Catatan')),
-        body: content,
-      );
-    }
-
-    return content;
   }
 }
 

@@ -105,8 +105,8 @@ void main() {
 
     expect(find.text('Saldo tersedia'), findsOneWidget);
     expect(amountInCard(tester, 'Saldo tersedia'), 'Rp830.000');
-    expect(find.text('Tabungan (terpisah)'), findsOneWidget);
-    expect(amountInCard(tester, 'Tabungan (terpisah)'), 'Rp10.000');
+    expect(find.text('Tabungan'), findsOneWidget);
+    expect(amountInCard(tester, 'Tabungan'), 'Rp10.000');
 
     // Fase 2: simulasi app dimatikan & dibuka ulang — buang ProviderScope
     // dengan pump widget kosong, matikan koneksi (transaksi + tabungan),
@@ -126,8 +126,8 @@ void main() {
     expect(find.text('Offline, data terakhir'), findsWidgets);
     expect(find.text('Saldo tersedia'), findsOneWidget);
     expect(amountInCard(tester, 'Saldo tersedia'), 'Rp830.000');
-    expect(find.text('Tabungan (terpisah)'), findsOneWidget);
-    expect(amountInCard(tester, 'Tabungan (terpisah)'), 'Rp10.000');
+    expect(find.text('Tabungan'), findsOneWidget);
+    expect(amountInCard(tester, 'Tabungan'), 'Rp10.000');
 
     // Tab Nabung juga menampilkan Total tabungan yang sama seperti saat online.
     await tester.tap(find.text('Nabung'));

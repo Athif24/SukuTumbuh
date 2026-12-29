@@ -8,8 +8,13 @@ import '../../../core/offline/offline_providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../../shared/widgets/app_card.dart';
+import '../../../shared/widgets/app_top_bar.dart';
+import '../../../shared/widgets/hard_shadow.dart';
 import '../../reminders/providers/reminder_providers.dart';
+import '../../auth/providers/auth_providers.dart';
 import '../../auth/screens/login_screen.dart';
+import '../../statistics/providers/statistics_providers.dart';
+import '../../statistics/utils/statistics_calculator.dart';
 import '../../transactions/providers/offline_sync_controller.dart';
 import '../../transactions/providers/transactions_providers.dart';
 import '../../transactions/utils/transaction_error_messages.dart';
@@ -24,6 +29,45 @@ class HomeScreen extends ConsumerStatefulWidget {
 }
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
+  HomeAveragesState? _lastAverages;
+  final _refreshIndicatorKey = GlobalKey<RefreshIndicatorState>();
+  final _fixedKey = GlobalKey();
+  final _recentScrollController = ScrollController();
+  double? _fixedHeight;
+  double _fixedDragAccum = 0;
+
+  @override
+  void dispose() {
+    _recentScrollController.dispose();
+    super.dispose();
+  }
+
+  void _measureFixedHeight() {
+    if (!mounted) return;
+    final renderObject = _fixedKey.currentContext?.findRenderObject();
+    if (renderObject is! RenderBox || !renderObject.hasSize) return;
+    final height = renderObject.size.height;
+    if (_fixedHeight == null || (_fixedHeight! - height).abs() > 1) {
+      setState(() => _fixedHeight = height);
+    }
+  }
+
+  /// Saat provider dihitung ulang, pertahankan nilai terakhir untuk uid yang
+  /// sama agar kartu tidak berkedip; ganti akun langsung mengosongkan nilai lama.
+  HomeAveragesState? _resolveAverages(WidgetRef ref) {
+    final authUser = ref.watch(authStateChangesProvider).asData?.value;
+    final uid = authUser?.uid ?? ref.read(authGatewayProvider).currentUser?.uid;
+    final averagesAsync = ref.watch(homeAveragesProvider);
+    final data = averagesAsync.asData?.value;
+    if (data != null) {
+      _lastAverages = data;
+      return data;
+    }
+    if (uid != null && _lastAverages?.uid == uid) return _lastAverages;
+    _lastAverages = null;
+    return null;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -32,6 +76,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ref.read(profileControllerProvider.notifier).load();
         ref.read(transactionSummaryControllerProvider.notifier).load();
         ref.read(recentTransactionsControllerProvider.notifier).load();
+        unawaited(_refreshAverages());
         unawaited(
           ref
               .read(reminderControllerProvider.notifier)
@@ -41,20 +86,28 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     });
   }
 
+  Future<void> _refreshAverages() async {
+    if (ref.read(offlineStatusProvider).isOffline) return;
+    await ref.read(statisticsControllerProvider.notifier).refreshAfterSync();
+  }
+
   Future<void> _refresh() async {
     await ref.read(offlineSyncControllerProvider.notifier).sync();
     await Future.wait([
       ref.read(profileControllerProvider.notifier).refresh(),
       ref.read(transactionSummaryControllerProvider.notifier).refresh(),
       ref.read(recentTransactionsControllerProvider.notifier).refresh(),
+      _refreshAverages(),
     ]);
   }
 
   @override
   Widget build(BuildContext context) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _measureFixedHeight());
     final profileState = ref.watch(profileControllerProvider);
     final summaryState = ref.watch(transactionSummaryControllerProvider);
     final recentState = ref.watch(recentTransactionsControllerProvider);
+    final averages = _resolveAverages(ref);
     final offlineStatus = ref.watch(offlineStatusProvider);
     final queued = ref.watch(offlineQueueLookupProvider);
     final failedCount = failedQueueCount(queued.values.toList());
@@ -70,195 +123,446 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         : null;
     final errorMessage = summaryError ?? recentError ?? profileError;
 
-    return SafeArea(
-      child: RefreshIndicator(
-        onRefresh: _refresh,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+    final fixedCards = Column(
+      key: _fixedKey,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _SummaryCard(
+          label: 'Saldo tersedia',
+          amount: summaryState.value?.balance,
+          backgroundColor: AppColors.primary,
+          labelColor: Colors.white,
+          amountColor: Colors.white,
+        ),
+        const SizedBox(height: 12),
+        Row(
           children: [
-            Row(
-              children: [
-                Image.asset(
-                  'assets/images/logo-sukutumbuh.png',
-                  height: 40,
-                  width: 40,
-                  errorBuilder: (context, error, stackTrace) => const Icon(
-                    Icons.eco,
-                    size: 36,
-                    color: AppColors.primary,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'SukuTumbuh',
-                    style: Theme.of(context).textTheme.titleLarge,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                IconButton(
-                  onPressed: () => context.go('/profile'),
-                  icon: const Icon(Icons.person_outline),
-                  tooltip: 'Profil',
-                  color: AppColors.border,
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            if (offlineStatus.isOffline) ...[
-              AppCard(
-                color: AppColors.goldLight,
-                padding: const EdgeInsets.all(12),
-                child: const Text(
-                  'Offline, data terakhir',
-                  style: TextStyle(
-                    color: AppColors.border,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-            ],
-            if (failedCount > 0) ...[
-              AppCard(
-                color: AppColors.goldLight,
-                padding: const EdgeInsets.all(12),
-                child: Text(
-                  '$failedCount catatan gagal belum dihitung ke saldo. '
-                  'Perbaiki atau hapus di Riwayat.',
-                  style: const TextStyle(
-                    color: AppColors.border,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-            ],
-            if (errorMessage != null) ...[
-              ErrorBanner(message: errorMessage),
-              const SizedBox(height: 12),
-              OutlinedButton(
-                onPressed: _refresh,
-                child: const Text('Coba Lagi'),
-              ),
-              const SizedBox(height: 12),
-            ],
-            _SummaryCard(
-              label: 'Saldo tersedia',
-              amount: summaryState.value?.balance,
-              backgroundColor: AppColors.primary,
-              labelColor: Colors.white,
-              amountColor: Colors.white,
-            ),
-            const SizedBox(height: 12),
-            InkWell(
-              onTap: () => StatefulNavigationShell.of(context).goBranch(4),
-              borderRadius: BorderRadius.circular(AppDecorations.radius),
+            Expanded(
               child: _SummaryCard(
-                label: 'Tabungan (terpisah)',
-                amount: summaryState.value?.totalSavings,
-                backgroundColor: AppColors.goldLight,
+                label: 'Pemasukan',
+                amount: summaryState.value?.totalIncome,
+                backgroundColor: AppColors.surface,
                 labelColor: AppColors.border,
                 amountColor: AppColors.primary,
+                compact: true,
               ),
             ),
-            const SizedBox(height: 12),
-            Row(
+            const SizedBox(width: 12),
+            Expanded(
+              child: _SummaryCard(
+                label: 'Pengeluaran',
+                amount: summaryState.value?.totalExpense,
+                backgroundColor: AppColors.surface,
+                labelColor: AppColors.border,
+                amountColor: AppColors.error,
+                compact: true,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        InkWell(
+          onTap: () => StatefulNavigationShell.of(context).goBranch(4),
+          borderRadius: BorderRadius.circular(AppDecorations.radius),
+          child: AppCard(
+            color: AppColors.goldLight,
+            child: Row(
               children: [
-                Expanded(
-                  child: _SummaryCard(
-                    label: 'Pemasukan',
-                    amount: summaryState.value?.totalIncome,
-                    backgroundColor: AppColors.surface,
-                    labelColor: AppColors.border,
-                    amountColor: AppColors.primary,
-                    compact: true,
+                const Expanded(
+                  child: Text(
+                    'Tabungan',
+                    style: TextStyle(
+                      color: AppColors.border,
+                      fontFamily: 'PressStart2P',
+                      fontSize: 10,
+                      height: 1.6,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: _SummaryCard(
-                    label: 'Pengeluaran',
-                    amount: summaryState.value?.totalExpense,
-                    backgroundColor: AppColors.surface,
-                    labelColor: AppColors.border,
-                    amountColor: AppColors.error,
-                    compact: true,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 24),
-            Row(
-              children: [
-                Expanded(
                   child: Text(
-                    'Catatan terbaru',
-                    style: Theme.of(context).textTheme.headlineLarge,
+                    summaryState.value == null
+                        ? '—'
+                        : formatRupiah(summaryState.value!.totalSavings),
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(
+                      color: AppColors.primary,
+                      fontFamily: 'PressStart2P',
+                      fontSize: 12,
+                      height: 1.5,
+                    ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                TextButton(
-                  onPressed: () => StatefulNavigationShell.of(context).goBranch(1),
-                  child: const Text('Lihat semua'),
-                ),
               ],
             ),
-            const SizedBox(height: 8),
-            if (recentState.isLoading) ...[
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 24),
-                child: Center(child: CircularProgressIndicator()),
+          ),
+        ),
+        const SizedBox(height: 12),
+        InkWell(
+          onTap: () => StatefulNavigationShell.of(context).goBranch(3),
+          borderRadius: BorderRadius.circular(AppDecorations.radius),
+          child: AppCard(
+            child: (averages?.hasCache ?? false) && averages?.data != null
+                ? _AveragesContent(data: averages!.data!)
+                : const _AveragesUnavailable(),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Catatan terbaru',
+                style: Theme.of(context).textTheme.headlineLarge,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
-            ] else if (!recentState.hasError &&
-                (recentState.value == null || recentState.value!.isEmpty)) ...[
-              AppCard(
-                child: Column(
-                  children: [
-                    const Icon(Icons.receipt_long_outlined,
-                        size: 40, color: AppColors.border),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Belum ada catatan',
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    const SizedBox(height: 4),
-                    const Text(
-                      'Mulai catat pemasukan atau pengeluaran pertamamu.',
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 12),
-                    OutlinedButton(
-                      onPressed: () =>
-                          StatefulNavigationShell.of(context).goBranch(2),
-                      child: const Text('Catat sekarang'),
-                    ),
-                  ],
-                ),
+            ),
+            TextButton(
+              onPressed: () =>
+                  StatefulNavigationShell.of(context).goBranch(1),
+              child: const Text('Lihat semua'),
+            ),
+          ],
+        ),
+      ],
+    );
+
+    final banners = <Widget>[
+      if (offlineStatus.isOffline) ...[
+        AppCard(
+          color: AppColors.goldLight,
+          child: const Text(
+            'Offline, data terakhir',
+            style: TextStyle(
+              color: AppColors.border,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+      ],
+      if (failedCount > 0) ...[
+        AppCard(
+          color: AppColors.goldLight,
+          child: Text(
+            '$failedCount catatan gagal belum dihitung ke saldo. '
+            'Perbaiki atau hapus di Riwayat.',
+            style: const TextStyle(
+              color: AppColors.border,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+      ],
+      if (errorMessage != null) ...[
+        ErrorBanner(message: errorMessage),
+        const SizedBox(height: 12),
+        HardShadow(
+          child: OutlinedButton(
+            onPressed: _refresh,
+            child: const Text('Coba Lagi'),
+          ),
+        ),
+        const SizedBox(height: 12),
+      ],
+    ];
+
+    final entries = <Widget>[
+      if (recentState.isLoading) ...[
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 24),
+          child: Center(child: CircularProgressIndicator()),
+        ),
+      ] else if (!recentState.hasError &&
+          (recentState.value == null || recentState.value!.isEmpty)) ...[
+        AppCard(
+          child: Column(
+            children: [
+              const Icon(Icons.receipt_long_outlined,
+                  size: 40, color: AppColors.border),
+              const SizedBox(height: 8),
+              const Text(
+                'Belum ada catatan',
+                style: TextStyle(fontWeight: FontWeight.w600),
               ),
-            ] else if (!recentState.hasError) ...[
-              AppCard(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                child: Column(
-                  children: [
-                    for (int i = 0; i < recentState.value!.length; i++) ...[
-                      if (i > 0) const Divider(height: 1),
-                      TransactionTile(
-                        transaction: recentState.value![i],
-                        queueStatus:
-                            queued[recentState.value![i].id]?.status,
-                        failureReason:
-                            queued[recentState.value![i].id]?.failureReason,
-                      ),
-                    ],
-                  ],
+              const SizedBox(height: 4),
+              const Text(
+                'Mulai catat pemasukan atau pengeluaran pertamamu.',
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 12),
+              HardShadow(
+                child: OutlinedButton(
+                  onPressed: () =>
+                      StatefulNavigationShell.of(context).goBranch(2),
+                  child: const Text('Catat sekarang'),
                 ),
               ),
             ],
+          ),
+        ),
+      ] else if (!recentState.hasError) ...[
+        for (int i = 0; i < recentState.value!.length; i++) ...[
+          if (i > 0) const SizedBox(height: 12),
+          AppCard(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 2,
+            ),
+            child: TransactionTile(
+              transaction: recentState.value![i],
+              queueStatus: queued[recentState.value![i].id]?.status,
+              failureReason: queued[recentState.value![i].id]?.failureReason,
+            ),
+          ),
+        ],
+      ],
+    ];
+
+    return SafeArea(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AppTopBar(
+            title: 'SukuTumbuh',
+            action: HardShadow(
+              child: OutlinedButton(
+                onPressed: () => context.go('/profile'),
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: AppColors.surface,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  minimumSize: const Size(0, 48),
+                ),
+                child: const Text('Profil'),
+              ),
+            ),
+          ),
+          Expanded(
+            child: RefreshIndicator(
+              key: _refreshIndicatorKey,
+              onRefresh: _refresh,
+              notificationPredicate: (notification) => notification.depth == 0,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ...banners,
+                        if (banners.isNotEmpty) const SizedBox(height: 12),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final remaining =
+                            constraints.maxHeight - (_fixedHeight ?? 0) - 4;
+                        if (constraints.maxHeight < 480 ||
+                            (_fixedHeight != null && remaining < 120)) {
+                          return ListView(
+                            controller: _recentScrollController,
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                            children: [
+                              fixedCards,
+                              const SizedBox(height: 12),
+                              ...entries,
+                            ],
+                          );
+                        }
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            GestureDetector(
+                              behavior: HitTestBehavior.translucent,
+                              onVerticalDragStart: (_) => _fixedDragAccum = 0,
+                              onVerticalDragUpdate: (details) {
+                                if (!_recentScrollController.hasClients ||
+                                    _recentScrollController.offset > 0) {
+                                  return;
+                                }
+                                _fixedDragAccum += details.delta.dy;
+                                if (_fixedDragAccum >= 80) {
+                                  _refreshIndicatorKey.currentState?.show();
+                                }
+                              },
+                              onVerticalDragEnd: (_) => _fixedDragAccum = 0,
+                              onVerticalDragCancel: () => _fixedDragAccum = 0,
+                              child: Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                                child: fixedCards,
+                              ),
+                            ),
+                            Expanded(
+                              child: ListView(
+                                controller: _recentScrollController,
+                                physics:
+                                    const AlwaysScrollableScrollPhysics(),
+                                padding:
+                                    const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                                children: entries,
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AveragesTitles extends StatelessWidget {
+  const _AveragesTitles();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Text(
+            'Per pekan',
+            style: TextStyle(
+              color: AppColors.border,
+              fontWeight: FontWeight.w700,
+              fontSize: 13,
+            ),
+          ),
+        ),
+        SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            'Per bulan',
+            style: TextStyle(
+              color: AppColors.border,
+              fontWeight: FontWeight.w700,
+              fontSize: 13,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _AveragesUnavailable extends StatelessWidget {
+  const _AveragesUnavailable();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _AveragesTitles(),
+        SizedBox(height: 8),
+        Text(
+          'Belum tersedia',
+          style: TextStyle(color: AppColors.border),
+        ),
+      ],
+    );
+  }
+}
+
+class _AveragesContent extends StatelessWidget {
+  const _AveragesContent({required this.data});
+
+  final StatisticsViewData data;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const _AveragesTitles(),
+        const SizedBox(height: 8),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _AverageLine(
+                    label: 'Masuk',
+                    amount: data.averageIncomePerWeek,
+                    color: AppColors.primary,
+                  ),
+                  const SizedBox(height: 4),
+                  _AverageLine(
+                    label: 'Keluar',
+                    amount: data.averageExpensePerWeek,
+                    color: AppColors.error,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _AverageLine(
+                    label: 'Masuk',
+                    amount: data.averageIncomePerMonth,
+                    color: AppColors.primary,
+                  ),
+                  const SizedBox(height: 4),
+                  _AverageLine(
+                    label: 'Keluar',
+                    amount: data.averageExpensePerMonth,
+                    color: AppColors.error,
+                  ),
+                ],
+              ),
+            ),
           ],
+        ),
+      ],
+    );
+  }
+}
+
+class _AverageLine extends StatelessWidget {
+  const _AverageLine({
+    required this.label,
+    required this.amount,
+    required this.color,
+  });
+
+  final String label;
+  final int amount;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: double.infinity,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Text(
+          '$label ${formatRupiah(amount)}',
+          maxLines: 1,
+          style: TextStyle(color: color, fontWeight: FontWeight.w600, fontSize: 13),
         ),
       ),
     );

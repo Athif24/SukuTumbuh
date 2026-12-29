@@ -161,10 +161,11 @@ void main() {
       hasLength(1),
     );
     expect(await store.readQueue('uid-1'), isEmpty);
+    await scrollUntilFound(tester, find.text('Rahasia A'));
     expect(find.text('Rahasia A'), findsWidgets);
   });
 
-  testWidgets('Keluar saat antrean belum kosong memberi peringatan dan antrean tetap tersimpan',
+  testWidgets('Keluar langsung tanpa dialog dan antrean tetap tersimpan',
       (tester) async {
     await auth.signInAs('uid-1', name: 'Andi');
     await tester.pumpWidget(
@@ -177,38 +178,14 @@ void main() {
     await settle(tester);
 
     await createViaUi(tester, amount: '12000', description: 'Tunda');
-    await tester.tap(find.byTooltip('Profil'));
-    await settle(tester);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Profil'));
+    await tester.pumpAndSettle();
     expect(location(tester), '/profile');
 
-    await tester.ensureVisible(find.widgetWithText(AppButton, 'Keluar'));
-    await tester.pump();
+    await scrollUntilFound(tester, find.widgetWithText(AppButton, 'Keluar'));
     await tester.tap(find.widgetWithText(AppButton, 'Keluar'));
     await settle(tester);
-    expect(find.text('Antrean belum terkirim'), findsOneWidget);
-    expect(
-      find.text(
-        'Antrean belum terkirim (1 catatan). Keluar? '
-        'Antrean tetap tersimpan di HP ini dan akan dikirim saat masuk kembali.',
-      ),
-      findsOneWidget,
-    );
-
-    await tester.tap(find.widgetWithText(TextButton, 'Batal'));
-    await settle(tester);
-    expect(location(tester), '/profile');
-    expect(auth.currentFakeUser?.uid, 'uid-1');
-    expect(await store.readQueue('uid-1'), hasLength(1));
-
-    await tester.ensureVisible(find.widgetWithText(AppButton, 'Keluar'));
-    await tester.pump();
-    await tester.tap(find.widgetWithText(AppButton, 'Keluar'));
-    await settle(tester);
-    await tester.tap(find.descendant(
-      of: find.byType(AlertDialog),
-      matching: find.widgetWithText(FilledButton, 'Keluar'),
-    ));
-    await settle(tester);
+    expect(find.byType(AlertDialog), findsNothing);
     expect(location(tester), '/login');
     expect(auth.currentFakeUser, isNull);
     expect(await store.readQueue('uid-1'), hasLength(1));
@@ -222,6 +199,7 @@ void main() {
       hasLength(1),
     );
     expect(await store.readQueue('uid-1'), isEmpty);
+    await scrollUntilFound(tester, find.text('Tunda'));
     expect(find.text('Tunda'), findsWidgets);
   });
 
@@ -242,11 +220,10 @@ void main() {
     expect(await store.readSnapshot('uid-1'), isNotNull);
     expect(await store.readQueue('uid-1'), hasLength(1));
 
-    await tester.tap(find.byTooltip('Profil'));
-    await settle(tester);
-    await tester.ensureVisible(find.widgetWithText(AppButton, 'Hapus Akun'));
-    await tester.pump();
-    await tester.tap(find.widgetWithText(AppButton, 'Hapus Akun'));
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Profil'));
+    await tester.pumpAndSettle();
+    await scrollUntilFound(tester, find.text('Hapus akun'));
+    await tester.tap(find.text('Hapus akun'));
     await settle(tester);
     expect(find.text('Hapus Akun?'), findsOneWidget);
     await tester.enterText(field('Sandi'), 'rahasia');

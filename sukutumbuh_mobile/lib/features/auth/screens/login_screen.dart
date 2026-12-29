@@ -63,13 +63,20 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Image.asset(
-                  'assets/images/logo-sukutumbuh.png',
+                SizedBox(
                   height: 96,
-                  errorBuilder: (context, error, stackTrace) => const Icon(
-                    Icons.eco,
-                    size: 72,
-                    color: AppColors.primary,
+                  child: Center(
+                    child: Image.asset(
+                      'assets/images/logo-mark.png',
+                      height: 66,
+                      width: 66,
+                      fit: BoxFit.contain,
+                      errorBuilder: (context, error, stackTrace) => const Icon(
+                        Icons.eco,
+                        size: 66,
+                        color: AppColors.primary,
+                      ),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 20),
@@ -85,6 +92,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 ),
                 const SizedBox(height: 24),
                 AppCard(
+                  padding: const EdgeInsets.all(20),
                   child: Form(
                     key: _formKey,
                     child: Column(
@@ -115,13 +123,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         AppButton(
                           label: 'Masuk',
                           isLoading: _submitting,
+                          showShadow: false,
                           onPressed: _submitting ? null : _submit,
                         ),
                         const SizedBox(height: 12),
                         TextButton(
                           onPressed: _submitting
                               ? null
-                              : () => context.go('/forgot-password'),
+                              : () => context.push('/forgot-password'),
                           child: const Text('Lupa sandi?'),
                         ),
                       ],
@@ -130,9 +139,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 ),
                 const SizedBox(height: 16),
                 TextButton(
-                  onPressed: _submitting
-                      ? null
-                      : () => context.go('/register'),
+                  onPressed:
+                      _submitting ? null : () => context.push('/register'),
                   child: const Text('Belum punya akun? Daftar'),
                 ),
               ],

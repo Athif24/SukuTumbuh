@@ -6,6 +6,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../shared/widgets/app_button.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_text_field.dart';
+import '../../../shared/widgets/app_top_bar.dart';
 import '../data/auth_error_messages.dart';
 import '../data/form_validators.dart';
 import '../providers/auth_providers.dart';
@@ -59,73 +60,88 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Lupa Sandi')),
+      backgroundColor: AppColors.background,
       body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: AppCard(
-              child: Form(
-                key: _formKey,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      'Reset Sandi',
-                      style: Theme.of(context).textTheme.displayMedium,
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Masukkan email terdaftar untuk menerima tautan reset',
-                      style: TextStyle(color: AppColors.border),
-                    ),
-                    const SizedBox(height: 20),
-                    if (_errorMessage != null) ...[
-                      ErrorBanner(message: _errorMessage!),
-                      const SizedBox(height: 16),
-                    ],
-                    if (_successMessage != null) ...[
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: AppDecorations.card(
-                          color: AppColors.goldLight,
-                        ),
-                        child: Text(
-                          _successMessage!,
-                          style: const TextStyle(
-                            color: AppColors.primary,
-                            fontWeight: FontWeight.w600,
+        child: Column(
+          children: [
+            AppTopBar(
+              title: 'Lupa sandi',
+              showBack: true,
+              onBack: () {
+                if (context.canPop()) {
+                  context.pop();
+                } else {
+                  context.go('/login');
+                }
+              },
+            ),
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: AppCard(
+                  child: Form(
+                    key: _formKey,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: AppDecorations.card(
+                            color: AppColors.goldLight,
+                          ),
+                          child: const Text(
+                            'Masukkan email akunmu. Kami kirim tautan untuk membuat kata sandi baru.',
+                            style: TextStyle(color: AppColors.border),
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 16),
-                    ],
-                    AppTextField(
-                      controller: _emailController,
-                      label: 'Email',
-                      keyboardType: TextInputType.emailAddress,
-                      textInputAction: TextInputAction.done,
-                      prefixIcon: Icons.mail_outline,
-                      validator: validateEmail,
+                        const SizedBox(height: 12),
+                        if (_errorMessage != null) ...[
+                          ErrorBanner(message: _errorMessage!),
+                          const SizedBox(height: 12),
+                        ],
+                        if (_successMessage != null) ...[
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: AppDecorations.card(
+                              color: AppColors.goldLight,
+                            ),
+                            child: Text(
+                              _successMessage!,
+                              style: const TextStyle(
+                                color: AppColors.primary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                        ],
+                        AppTextField(
+                          controller: _emailController,
+                          label: 'Email',
+                          labelAbove: true,
+                          keyboardType: TextInputType.emailAddress,
+                          textInputAction: TextInputAction.done,
+                          validator: validateEmail,
+                        ),
+                        const SizedBox(height: 12),
+                        AppButton(
+                          label: 'Kirim tautan',
+                          isLoading: _submitting,
+                          onPressed: _submitting ? null : _submit,
+                        ),
+                        const SizedBox(height: 12),
+                        TextButton(
+                          onPressed:
+                              _submitting ? null : () => context.go('/login'),
+                          child: const Text('Kembali ke Masuk'),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 24),
-                    AppButton(
-                      label: 'Kirim Tautan Reset',
-                      isLoading: _submitting,
-                      onPressed: _submitting ? null : _submit,
-                    ),
-                    const SizedBox(height: 12),
-                    TextButton(
-                      onPressed: _submitting
-                          ? null
-                          : () => context.go('/login'),
-                      child: const Text('Kembali ke Masuk'),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
-          ),
+          ],
         ),
       ),
     );

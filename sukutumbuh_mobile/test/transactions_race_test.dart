@@ -227,7 +227,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       await pumpSettled(tester);
 
+      await scrollUntilFound(tester, find.text('Teh baru'));
       expect(find.text('Teh baru'), findsWidgets);
+      await scrollUntilFound(tester, find.text('-Rp7.000'));
       expect(find.text('-Rp7.000'), findsWidgets);
 
       txApi.getSummaryErrorCode = '500';
@@ -237,7 +239,9 @@ void main() {
       listGate.complete();
       await pumpSettled(tester);
 
+      await scrollUntilFound(tester, find.text('Teh baru'));
       expect(find.text('Teh baru'), findsWidgets);
+      await scrollUntilFound(tester, find.text('-Rp7.000'));
       expect(find.text('-Rp7.000'), findsWidgets);
       expect(find.text('Coba Lagi'), findsNothing);
       expect(containerOf(tester).read(transactionsListControllerProvider).error,

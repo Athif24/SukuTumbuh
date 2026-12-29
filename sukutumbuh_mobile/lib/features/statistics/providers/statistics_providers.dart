@@ -18,6 +18,19 @@ const String kStatisticsCachePrefix = 'statistics:';
 
 String statisticsCacheKey(String month) => '$kStatisticsCachePrefix$month';
 
+class StatisticsCacheRevisionNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void bump() => state++;
+}
+
+/// Revisi cache statistik (dinaikkan saat cache statistik disimpan).
+final statisticsCacheRevisionProvider =
+    NotifierProvider<StatisticsCacheRevisionNotifier, int>(
+  StatisticsCacheRevisionNotifier.new,
+);
+
 enum StatisticsMode { perWeek, perMonth }
 
 class StatisticsState {
@@ -802,12 +815,15 @@ class StatisticsController extends Notifier<StatisticsState> {
     String uid,
     String month,
     TransactionStatistics stats,
-  ) {
-    return store.saveCache(
+  ) async {
+    await store.saveCache(
       uid,
       statisticsCacheKey(month),
       jsonEncode(stats.toJson()),
     );
+    if (ref.mounted) {
+      ref.read(statisticsCacheRevisionProvider.notifier).bump();
+    }
   }
 }
 
@@ -815,3 +831,43 @@ final statisticsControllerProvider =
     NotifierProvider<StatisticsController, StatisticsState>(
   StatisticsController.new,
 );
+
+/// Data rata-rata bulan berjalan untuk Beranda (hanya-baca, tanpa fetch baru).
+class HomeAveragesState {
+  const HomeAveragesState({this.uid, this.data, this.hasCache = false});
+
+  final String? uid;
+  final StatisticsViewData? data;
+  final bool hasCache;
+}
+
+/// Hanya-baca: watch uid, antrean, dan revisi cache statistik; baca cache
+/// statistik bulan berjalan + antrean dari OfflineStore, lalu computeStatisticsView.
+/// Tanpa fetch/orkestrasi baru.
+final homeAveragesProvider = FutureProvider<HomeAveragesState>((ref) async {
+  // Rebuild saat auth/antrean/cache statistik berubah.
+  final authUser = ref.watch(authStateChangesProvider).asData?.value;
+  ref.watch(queueRevisionProvider);
+  ref.watch(statisticsCacheRevisionProvider);
+  final uid = authUser?.uid ?? ref.read(authGatewayProvider).currentUser?.uid;
+  if (uid == null) return const HomeAveragesState();
+  final store = ref.read(offlineStoreProvider);
+  final month = monthOfDate(DateFormatter.todayYmd());
+  final raw = await store.readCache(uid, statisticsCacheKey(month));
+  if (raw == null) return HomeAveragesState(uid: uid);
+  final stats = TransactionStatistics.fromJson(
+    jsonDecode(raw) as Map<String, dynamic>,
+  );
+  if (stats.month != month) return HomeAveragesState(uid: uid);
+  final queue = await store.readQueue(uid);
+  return HomeAveragesState(
+    uid: uid,
+    hasCache: true,
+    data: computeStatisticsView(
+      base: stats,
+      queue: queue,
+      today: DateFormatter.todayYmd(),
+    ),
+  );
+});
+

@@ -114,6 +114,7 @@ abstract final class AppTheme {
         ),
         outlinedButtonTheme: OutlinedButtonThemeData(
           style: ButtonStyle(
+            backgroundColor: WidgetStateProperty.all(AppColors.surface),
             foregroundColor: WidgetStateProperty.all(AppColors.border),
             minimumSize: WidgetStateProperty.all(const Size(64, 48)),
             shape: WidgetStateProperty.all(

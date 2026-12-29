@@ -44,6 +44,67 @@ Future<void> settle(WidgetTester tester) async {
   }
 }
 
+/// Menyelesaikan animasi transisi rute GoRouter (~300ms) sebelum interaksi berikutnya.
+Future<void> settleRoute(WidgetTester tester) async {
+  await tester.pump(const Duration(milliseconds: 400));
+  await settle(tester);
+}
+
+Iterable<ScrollableState> _scrollables(WidgetTester tester) => find
+    .byType(Scrollable, skipOffstage: false)
+    .evaluate()
+    .whereType<StatefulElement>()
+    .map((element) => element.state)
+    .whereType<ScrollableState>();
+
+Future<void> scrollToTop(WidgetTester tester) async {
+  for (final state in _scrollables(tester)) {
+    if (state.position.hasContentDimensions) {
+      state.position.jumpTo(state.position.minScrollExtent);
+    }
+  }
+  await tester.pump();
+}
+
+/// Tata letak baru menambah top bar dan kartu rata-rata, sehingga sebagian
+/// konten scrollable berada di bawah viewport saat dites.
+bool _hasMatches(Finder finder) {
+  try {
+    return finder.evaluate().isNotEmpty;
+  } catch (_) {
+    return false;
+  }
+}
+
+Future<void> scrollUntilFound(
+  WidgetTester tester,
+  Finder finder, {
+  double step = 250,
+}) async {
+  if (_hasMatches(finder)) return;
+  await scrollToTop(tester);
+  for (var i = 0; i < 60 && !_hasMatches(finder); i++) {
+    var moved = false;
+    for (final state in _scrollables(tester)) {
+      final position = state.position;
+      if (!position.hasContentDimensions ||
+          position.pixels >= position.maxScrollExtent - 1) {
+        continue;
+      }
+      position.jumpTo(
+        (position.pixels + step).clamp(
+          position.minScrollExtent,
+          position.maxScrollExtent,
+        ),
+      );
+      moved = true;
+    }
+    await tester.pump(const Duration(milliseconds: 16));
+    if (!moved) break;
+  }
+  await settle(tester);
+}
+
 void main() {
   late FakeAuthGateway auth;
   late FakeProfileApi api;
@@ -84,6 +145,7 @@ void main() {
     await tester.pumpWidget(buildTestApp(auth, api));
     await settle(tester);
 
+    await scrollUntilFound(tester, find.text('Belum ada catatan'));
     expect(find.text('Belum ada catatan'), findsOneWidget);
   });
 
