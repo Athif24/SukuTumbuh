@@ -8,12 +8,14 @@ class AppTopBar extends StatelessWidget {
     super.key,
     required this.title,
     this.showBack = false,
+    this.backEnabled = true,
     this.onBack,
     this.action,
   });
 
   final String title;
   final bool showBack;
+  final bool backEnabled;
   final VoidCallback? onBack;
   final Widget? action;
 
@@ -28,7 +30,9 @@ class AppTopBar extends StatelessWidget {
           children: [
             if (showBack)
               IconButton(
-                onPressed: onBack ?? () => Navigator.of(context).maybePop(),
+                onPressed: backEnabled
+                    ? (onBack ?? () => Navigator.of(context).maybePop())
+                    : null,
                 icon: const Icon(Icons.arrow_back),
                 color: AppColors.border,
                 tooltip: 'Kembali',

@@ -41,7 +41,7 @@ class FakeAuthUser implements AppAuthUser {
   String? deleteFailureCode;
   String? updatePasswordErrorCode;
   String? getIdTokenErrorCode;
-  String? lastPasswordUpdate;
+  bool passwordUpdated = false;
 
   @override
   Future<String?> getIdToken([bool forceRefresh = false]) async {
@@ -64,7 +64,7 @@ class FakeAuthUser implements AppAuthUser {
     if (updatePasswordErrorCode != null) {
       throw AuthFailure(updatePasswordErrorCode!);
     }
-    lastPasswordUpdate = newPassword;
+    passwordUpdated = true;
   }
 
   @override
@@ -88,6 +88,7 @@ class FakeAuthGateway implements AuthGateway {
   String? registerErrorCode;
   String? sendResetErrorCode;
   String? reauthenticateErrorCode;
+  Completer<void>? reauthenticateGate;
 
   @override
   AppAuthUser? get currentUser => _current;
@@ -154,6 +155,7 @@ class FakeAuthGateway implements AuthGateway {
     required String password,
   }) async {
     calls.add('reauthenticate');
+    if (reauthenticateGate != null) await reauthenticateGate!.future;
     if (reauthenticateErrorCode != null) {
       throw AuthFailure(reauthenticateErrorCode!);
     }

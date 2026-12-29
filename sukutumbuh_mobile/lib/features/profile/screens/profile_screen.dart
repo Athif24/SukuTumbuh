@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/offline/offline_providers.dart';
 import '../../../core/theme/app_colors.dart';
@@ -29,7 +30,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   bool _signingOut = false;
   bool _deleting = false;
-  bool _changingPassword = false;
   String? _successMessage;
   String? _errorMessage;
 
@@ -63,44 +63,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     }
   }
 
-  Future<void> _confirmChangePassword(String email) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Ubah kata sandi?'),
-        content: Text(
-          'Kami akan mengirim tautan untuk membuat kata sandi baru ke $email.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Batal'),
-          ),
-          HardShadow(
-            child: FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Kirim'),
-            ),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-
-    setState(() {
-      _changingPassword = true;
-      _successMessage = null;
-      _errorMessage = null;
-    });
-    try {
-      await ref.read(authRepositoryProvider).sendPasswordResetEmail(email);
-      if (!mounted) return;
-      setState(() => _successMessage = neutralPasswordResetMessage);
-    } catch (error) {
-      if (!mounted) return;
-      setState(() => _errorMessage = mapAuthError(error));
-    } finally {
-      if (mounted) setState(() => _changingPassword = false);
+  Future<void> _openChangePassword() async {
+    final changed = await context.push<bool>('/profile/password');
+    if (changed == true && mounted) {
+      setState(() => _errorMessage = null);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Kata sandi diubah')),
+      );
     }
   }
 
@@ -354,10 +323,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   ],
                   AppButton(
                     label: 'Ubah kata sandi',
-                    isLoading: _changingPassword,
-                    onPressed: (email == null || email.isEmpty || _changingPassword)
+                    onPressed: (email == null || email.isEmpty || _signingOut || _deleting)
                         ? null
-                        : () => _confirmChangePassword(email),
+                        : _openChangePassword,
                   ),
                   const SizedBox(height: 12),
                   AppButton(

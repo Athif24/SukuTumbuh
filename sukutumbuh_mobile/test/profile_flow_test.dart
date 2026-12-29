@@ -1,7 +1,10 @@
 ﻿
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:sukutumbuh_mobile/features/auth/screens/login_screen.dart';
 import 'package:sukutumbuh_mobile/shared/widgets/app_button.dart';
 import 'package:sukutumbuh_mobile/shared/widgets/app_text_field.dart';
 
@@ -99,5 +102,175 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Andi'), findsOneWidget);
     expect(find.text('Andi Baru'), findsNothing);
+  });
+
+  group('Ubah kata sandi di aplikasi', () {
+    Future<void> openChangePassword(WidgetTester tester) async {
+      await auth.signInAs('uid-1', name: 'Andi');
+      await tester.pumpWidget(buildTestApp(auth, api, txApi));
+      await settle(tester);
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Profil'));
+      await settleRoute(tester);
+      await scrollUntilFound(
+        tester,
+        find.widgetWithText(AppButton, 'Ubah kata sandi'),
+      );
+      await tester.tap(find.widgetWithText(AppButton, 'Ubah kata sandi'));
+      await settleRoute(tester);
+      expect(location(tester), '/profile/password');
+    }
+
+    Future<void> fillAndSubmit(
+      WidgetTester tester, {
+      String oldPassword = 'sandiLama1',
+      String newPassword = ' rahasiaBaru1 ',
+      String confirmPassword = ' rahasiaBaru1 ',
+    }) async {
+      await tester.enterText(field('Kata sandi lama'), oldPassword);
+      await tester.enterText(field('Kata sandi baru'), newPassword);
+      await tester.enterText(field('Ulangi kata sandi baru'), confirmPassword);
+      await settle(tester);
+      await scrollUntilFound(
+        tester,
+        find.widgetWithText(AppButton, 'Simpan'),
+      );
+      await tester.tap(find.widgetWithText(AppButton, 'Simpan'));
+      await settleRoute(tester);
+    }
+
+    testWidgets('Sukses: reauthenticate, updatePassword, token, snackbar, tanpa email',
+        (tester) async {
+      await openChangePassword(tester);
+
+      expect(find.text('Ubah kata sandi'), findsWidgets);
+      expect(find.byTooltip('Kembali'), findsOneWidget);
+      expect(find.text('Kata sandi lama'), findsOneWidget);
+      expect(find.text('Kata sandi baru'), findsOneWidget);
+      expect(find.text('Ulangi kata sandi baru'), findsOneWidget);
+      expect(find.byTooltip('Tampilkan sandi'), findsNWidgets(3));
+
+      await fillAndSubmit(tester);
+
+      expect(auth.calls, contains('reauthenticate'));
+      expect(auth.calls, isNot(contains('sendPasswordResetEmail')));
+      final user = auth.currentFakeUser!;
+      expect(user.calls, contains('updatePassword'));
+      expect(user.calls, contains('getIdToken(force)'));
+      expect(user.passwordUpdated, isTrue);
+      expect(location(tester), '/profile');
+      expect(find.byType(SnackBar), findsWidgets);
+      expect(find.text('Kata sandi diubah'), findsOneWidget);
+      expect(auth.currentFakeUser, isNotNull);
+    });
+
+    testWidgets('Kegagalan getIdToken(true) diabaikan saat updatePassword sukses',
+        (tester) async {
+      await openChangePassword(tester);
+      final user = auth.currentFakeUser!
+        ..getIdTokenErrorCode = 'network-request-failed';
+
+      await fillAndSubmit(tester);
+
+      expect(user.calls, contains('updatePassword'));
+      expect(user.calls, contains('getIdToken(force)'));
+      expect(location(tester), '/profile');
+      expect(find.text('Kata sandi diubah'), findsOneWidget);
+      expect(find.byType(ErrorBanner), findsNothing);
+    });
+
+    Future<void> expectWrongOldPassword(
+      WidgetTester tester,
+      String code,
+    ) async {
+      await openChangePassword(tester);
+      auth.reauthenticateErrorCode = code;
+
+      await fillAndSubmit(tester);
+
+      expect(find.text('Kata sandi lama salah'), findsOneWidget);
+      expect(location(tester), '/profile/password');
+      expect(auth.calls, isNot(contains('sendPasswordResetEmail')));
+    }
+
+    testWidgets('Kata sandi lama salah (wrong-password)', (tester) async {
+      await expectWrongOldPassword(tester, 'wrong-password');
+    });
+
+    testWidgets('Kata sandi lama salah (invalid-credential)', (tester) async {
+      await expectWrongOldPassword(tester, 'invalid-credential');
+    });
+
+    testWidgets('Validasi ulangan beda, baru sama lama, dan aturan Daftar',
+        (tester) async {
+      await openChangePassword(tester);
+      await fillAndSubmit(
+        tester,
+        oldPassword: 'sandiLama1',
+        newPassword: 'rahasiaBaru1',
+        confirmPassword: 'rahasiaLain1',
+      );
+      expect(find.text('Ulangi kata sandi baru tidak sama'), findsOneWidget);
+      expect(auth.calls, isEmpty);
+
+      await fillAndSubmit(
+        tester,
+        oldPassword: 'sandiLama1',
+        newPassword: 'sandiLama1',
+        confirmPassword: 'sandiLama1',
+      );
+      expect(
+        find.text('Kata sandi baru tidak boleh sama dengan kata sandi lama'),
+        findsOneWidget,
+      );
+      expect(auth.calls, isEmpty);
+
+      await fillAndSubmit(
+        tester,
+        oldPassword: 'sandiLama1',
+        newPassword: '123',
+        confirmPassword: '123',
+      );
+      expect(find.text('Kata sandi baru minimal 6 karakter'), findsOneWidget);
+      expect(auth.calls, isEmpty);
+      expect(location(tester), '/profile/password');
+    });
+
+    testWidgets('Offline saat updatePassword menampilkan pesan Indonesia',
+        (tester) async {
+      await openChangePassword(tester);
+      auth.currentFakeUser!.updatePasswordErrorCode = 'network-request-failed';
+
+      await fillAndSubmit(tester);
+
+      expect(
+        find.text('Koneksi internet gagal. Periksa jaringan Anda'),
+        findsOneWidget,
+      );
+      expect(location(tester), '/profile/password');
+    });
+
+    testWidgets('Saat menyimpan, tombol kembali top bar & HP dinonaktifkan',
+        (tester) async {
+      await openChangePassword(tester);
+      auth.reauthenticateGate = Completer<void>();
+
+      await fillAndSubmit(tester);
+
+      expect(location(tester), '/profile/password');
+      final backButton = tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byTooltip('Kembali'),
+          matching: find.byType(IconButton),
+        ),
+      );
+      expect(backButton.onPressed, isNull);
+      await tester.binding.handlePopRoute();
+      await settle(tester);
+      expect(location(tester), '/profile/password');
+
+      auth.reauthenticateGate!.complete();
+      await settleRoute(tester);
+      expect(location(tester), '/profile');
+    });
   });
 }
