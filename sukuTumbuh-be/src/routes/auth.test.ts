@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { after, before, beforeEach, describe, it, type TestContext } from 'node:test';
@@ -28,6 +29,7 @@ import {
 } from '../services/password-reset.js';
 
 const DRIZZLE_DIR = fileURLToPath(new URL('../../drizzle/', import.meta.url));
+const BACKEND_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const ENDPOINT = '/api/auth/forgot-password';
 const FAKE_LINK =
   'https://contoh.invalid/reset?mode=resetPassword&oobCode=abc123&lang=id';
@@ -798,5 +800,148 @@ describe('POST /api/auth/forgot-password — kegagalan 500, log aman 1 baris, is
     );
     errorSpy2.mock.restore();
     assert.equal((await app2.request('/health')).status, 200);
+  });
+});
+
+describe('POST /api/auth/forgot-password — kegagalan rate limit DB (stage=db)', () => {
+  it('runner.batch gagal: 500 generik, tepat 1 baris log stage=db code=40P01 tanpa SQL/message/hash/email/params', async (t) => {
+    const linkGen = new FakeLinkGenerator();
+    const mailer = new FakeMailer();
+    const dbError = Object.assign(
+      new Error(
+        'deadlock detected; SQL: INSERT INTO password_reset_attempts ... params=[hashrahasia, user@example.com]',
+      ),
+      { code: '40P01' },
+    );
+    const app = createApp({
+      verifyToken: async () => CLAIMS[TOKEN_A],
+      getDb: async () => db,
+      getSavingsBatchRunner: async () => ({
+        batch: async () => {
+          throw dbError;
+        },
+      }),
+      passwordResetLinkGenerator: linkGen,
+      passwordResetMailer: mailer,
+    });
+    const errorSpy = captureConsoleError(t);
+
+    const res = await postForgot(app, { email: 'user@example.com' }, { ip: '203.0.113.50' });
+    assert.equal(res.status, 500);
+    assert.deepEqual(await asJson(res), { error: 'Internal Server Error' });
+
+    assert.equal(errorSpy.mock.callCount(), 1, 'hanya satu panggilan console.error');
+    const args = errorSpy.mock.calls[0].arguments as unknown[];
+    assert.equal(args.length, 1);
+    const line = args[0];
+    assert.equal(line, '[password-reset] gagal stage=db code=40P01');
+    assert.equal(typeof line, 'string');
+    for (const forbidden of ['deadlock', 'password_reset_attempts', 'hashrahasia', 'example.com', '203.0.113.50', 'SELECT']) {
+      assert.ok(!(line as string).includes(forbidden), `log tidak boleh memuat ${forbidden}`);
+    }
+
+    assert.equal(linkGen.calls.length, 0);
+    assert.equal(mailer.calls.length, 0);
+    assert.equal(await countAttempts(), 0);
+  });
+
+  it('runner.batch gagal tanpa err.code yang valid: log code=UNKNOWN (termasuk code ber-newline)', async (t) => {
+    for (const failingError of [
+      new Error('koneksi putus saat query user@example.com'),
+      { code: '08006\nSELECT email FROM users' },
+      { code: '42P01; DROP TABLE x' },
+    ]) {
+      const app = createApp({
+        verifyToken: async () => CLAIMS[TOKEN_A],
+        getDb: async () => db,
+        getSavingsBatchRunner: async () => ({
+          batch: async () => {
+            throw failingError;
+          },
+        }),
+        passwordResetLinkGenerator: new FakeLinkGenerator(),
+        passwordResetMailer: new FakeMailer(),
+      });
+      const errorSpy = captureConsoleError(t);
+
+      const res = await postForgot(app, { email: 'user@example.com' }, { ip: '10.60.0.1' });
+      assert.equal(res.status, 500);
+      assert.deepEqual(await asJson(res), { error: 'Internal Server Error' });
+      assert.equal(errorSpy.mock.callCount(), 1);
+      const line = errorSpy.mock.calls[0].arguments[0];
+      assert.equal(line, '[password-reset] gagal stage=db code=UNKNOWN');
+      assert.ok(!String(line).includes('\n'));
+      errorSpy.mock.restore();
+    }
+  });
+
+  it('getSavingsBatchRunner() gagal saat mengambil runner: 500 generik, 1 baris stage=db, tanpa detail koneksi/SQL', async (t) => {
+    for (const [errObj, expectedCode] of [
+      [
+        Object.assign(new Error('connect ECONNREFUSED db-host-neon rahasia DATABASE_URL password'), { code: 'ECONNREFUSED' }),
+        'ECONNREFUSED',
+      ],
+      [new Error('gagal init pool postgres password=rahasia-beneran'), 'UNKNOWN'],
+    ] as const) {
+      const linkGen = new FakeLinkGenerator();
+      const mailer = new FakeMailer();
+      const app = createApp({
+        verifyToken: async () => CLAIMS[TOKEN_A],
+        getDb: async () => db,
+        getSavingsBatchRunner: async () => {
+          throw errObj;
+        },
+        passwordResetLinkGenerator: linkGen,
+        passwordResetMailer: mailer,
+      });
+      const errorSpy = captureConsoleError(t);
+
+      const res = await postForgot(app, { email: 'u@example.com' }, { ip: '10.60.0.2' });
+      assert.equal(res.status, 500);
+      assert.deepEqual(await asJson(res), { error: 'Internal Server Error' });
+      assert.equal(errorSpy.mock.callCount(), 1);
+      const line = String(errorSpy.mock.calls[0].arguments[0]);
+      assert.equal(line, `[password-reset] gagal stage=db code=${expectedCode}`);
+      assert.ok(!line.includes('db-host-neon'));
+      assert.ok(!line.includes('rahasia'));
+      assert.equal(linkGen.calls.length, 0);
+      assert.equal(mailer.calls.length, 0);
+      errorSpy.mock.restore();
+    }
+  });
+});
+
+describe('Regresi CommonJS require firebase-admin (ERR_REQUIRE_ESM jwks-rsa di Vercel)', () => {
+  it('child process node --no-experimental-require-module -e "require(\'firebase-admin/auth\')" berhasil exit 0', { timeout: 30_000 }, () => {
+    const result = spawnSync(
+      process.execPath,
+      ['--no-experimental-require-module', '-e', "require('firebase-admin/auth')"],
+      {
+        cwd: BACKEND_ROOT,
+        encoding: 'utf8',
+        timeout: 25_000,
+        env: { ...process.env },
+      },
+    );
+    assert.equal(
+      result.status,
+      0,
+      `repro require('firebase-admin/auth') gagal (status=${result.status}, signal=${result.signal}, error=${result.error?.message}):\n${result.stderr}`,
+    );
+  });
+
+  it('jose milik proyek tetap major 6 (ESM) dan firebase-admin/app + nodemailer tetap bisa di-import dinamis', async () => {
+    const josePkgPath = fileURLToPath(new URL('../../node_modules/jose/package.json', import.meta.url));
+    const josePkg = JSON.parse(readFileSync(josePkgPath, 'utf8')) as { version: string; type?: string };
+    assert.match(josePkg.version, /^6\./, `jose root harus v6, bukan ${josePkg.version}`);
+    assert.equal(josePkg.type, 'module');
+
+    const firebaseApp = await import('firebase-admin/app');
+    const firebaseAuth = await import('firebase-admin/auth');
+    const nodemailer = await import('nodemailer');
+    assert.equal(typeof firebaseApp.initializeApp, 'function');
+    assert.equal(typeof firebaseApp.cert, 'function');
+    assert.equal(typeof firebaseAuth.getAuth, 'function');
+    assert.equal(typeof nodemailer.createTransport, 'function');
   });
 });

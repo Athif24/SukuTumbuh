@@ -195,7 +195,10 @@ export function extractClientIp(headers: { get(name: string): string | null }): 
   return 'unknown';
 }
 
-function logPasswordResetFailure(stage: 'config' | 'link' | 'smtp', err: unknown): void {
+export function logPasswordResetFailure(
+  stage: 'config' | 'link' | 'smtp' | 'db',
+  err: unknown,
+): void {
   const code = sanitizePasswordResetErrorCode(err);
   console.error(`[password-reset] gagal stage=${stage} code=${code}`);
 }
@@ -217,7 +220,8 @@ async function checkPasswordResetRateLimit(
         ? Math.max(1, Math.ceil(retryAfterNumber))
         : 1;
     return { limited: row.limited === true, retryAfter };
-  } catch {
+  } catch (err) {
+    logPasswordResetFailure('db', err);
     throw new HTTPException(500, { message: 'Internal Server Error' });
   }
 }

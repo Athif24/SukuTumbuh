@@ -5,6 +5,7 @@ import type { SavingsBatchRunner } from '../db/runner.js';
 import type { AppEnv } from '../middleware/auth.js';
 import {
   extractClientIp,
+  logPasswordResetFailure,
   PASSWORD_RESET_NEUTRAL_MESSAGE,
   PASSWORD_RESET_RATE_LIMIT_MESSAGE,
   requestPasswordReset,
@@ -30,7 +31,8 @@ authRoute.post('/forgot-password', async (c) => {
   let runner: SavingsBatchRunner;
   try {
     runner = await c.get('getSavingsBatchRunner')();
-  } catch {
+  } catch (err) {
+    logPasswordResetFailure('db', err);
     throw new HTTPException(500, { message: 'Internal Server Error' });
   }
 
