@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:sukutumbuh_mobile/core/offline/connectivity_gateway.dart';
 import 'package:sukutumbuh_mobile/features/reminders/data/reminder_notification_gateway.dart';
 import 'package:sukutumbuh_mobile/core/offline/offline_store.dart';
@@ -22,6 +24,9 @@ import 'package:sukutumbuh_mobile/features/transactions/data/transactions_api.da
 import 'package:sukutumbuh_mobile/features/transactions/models/transaction.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/transaction_page.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/transaction_summary.dart';
+import 'package:sukutumbuh_mobile/features/update/data/app_version_info.dart';
+import 'package:sukutumbuh_mobile/features/update/data/github_release_api.dart';
+import 'package:sukutumbuh_mobile/features/update/data/update_installer.dart';
 
 class FakeAuthUser implements AppAuthUser {
   FakeAuthUser(this.uid, {this.email, this.displayName});
@@ -1480,6 +1485,116 @@ class FakeSavingsApi implements SavingsApi {
   }
 }
 
+
+class FakeAppVersionInfoReader implements AppVersionInfoReader {
+  FakeAppVersionInfoReader({this.version = '1.0.0', this.buildNumber = '1'});
+  final String version;
+  final String buildNumber;
+
+  @override
+  Future<AppVersionInfo> read() async =>
+      AppVersionInfo(version: version, buildNumber: buildNumber);
+}
+
+class FakeUpdateInstaller implements UpdateInstaller {
+  bool canInstallResult = true;
+  String? installError;
+  final List<String> calls = [];
+  String? lastInstalledPath;
+  String? lastOpenedUrl;
+
+  @override
+  Future<bool> canInstall() async {
+    calls.add('canInstall');
+    return canInstallResult;
+  }
+
+  @override
+  Future<void> installApk(String path) async {
+    calls.add('installApk');
+    lastInstalledPath = path;
+    if (installError != null) throw UpdateInstallException(installError!);
+  }
+
+  @override
+  Future<void> openDownloadInBrowser(String url) async {
+    calls.add('openBrowser');
+    lastOpenedUrl = url;
+  }
+
+  @override
+  Future<void> openInstallSettings() async {
+    calls.add('openInstallSettings');
+  }
+}
+
+class FakeGithubReleaseApi extends GithubReleaseApi {
+  FakeGithubReleaseApi() : super(Dio());
+
+  ReleaseCheckResult result = const ReleaseCheckResult.upToDate();
+  Object? fetchError;
+  Object? downloadError;
+  Duration downloadDelay = Duration.zero;
+  void Function(int received, int total)? lastOnProgress;
+  CancelToken? lastCancelToken;
+  final List<String> calls = [];
+  int downloadCalls = 0;
+
+  @override
+  Future<ReleaseCheckResult> fetchLatestRelease({
+    required String installedVersion,
+  }) async {
+    calls.add('fetchLatestRelease:$installedVersion');
+    if (fetchError != null) throw fetchError!;
+    return result;
+  }
+
+  @override
+  Future<void> downloadApk({
+    required String url,
+    required String savePath,
+    CancelToken? cancelToken,
+    void Function(int received, int total)? onReceiveProgress,
+  }) async {
+    downloadCalls++;
+    calls.add('downloadApk');
+    lastCancelToken = cancelToken;
+    lastOnProgress = onReceiveProgress;
+    onReceiveProgress?.call(10, 100);
+    if (downloadDelay > Duration.zero) {
+      // Test-friendly: tunggu sampai dibatalkan, tanpa timer periodik.
+      if (cancelToken == null) {
+        await Completer<void>().future;
+      } else if (!cancelToken.isCancelled) {
+        final completer = Completer<void>();
+        cancelToken.whenCancel.then((_) {
+          if (!completer.isCompleted) completer.complete();
+        });
+        await completer.future;
+      }
+      throw DioException(
+        requestOptions: RequestOptions(path: url),
+        type: DioExceptionType.cancel,
+      );
+    }
+    if (cancelToken?.isCancelled == true) {
+      throw DioException(
+        requestOptions: RequestOptions(path: url),
+        type: DioExceptionType.cancel,
+      );
+    }
+    if (downloadError != null) {
+      final e = downloadError!;
+      if (e is DioException) throw e;
+      if (e is Exception) throw e;
+      throw Exception(e.toString());
+    }
+    onReceiveProgress?.call(100, 100);
+    final file = File(savePath);
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(List<int>.filled(100, 1));
+  }
+}
 
 class FakeReminderNotificationGateway implements ReminderNotificationGateway {
   FakeReminderNotificationGateway({

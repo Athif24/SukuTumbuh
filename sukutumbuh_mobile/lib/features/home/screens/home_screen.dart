@@ -19,6 +19,8 @@ import '../../transactions/providers/offline_sync_controller.dart';
 import '../../transactions/providers/transactions_providers.dart';
 import '../../transactions/utils/transaction_error_messages.dart';
 import '../../transactions/widgets/transaction_tile.dart';
+import '../../update/providers/update_providers.dart';
+import '../../update/widgets/update_dialog.dart';
 import '../providers/profile_provider.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
@@ -77,6 +79,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ref.read(transactionSummaryControllerProvider.notifier).load();
         ref.read(recentTransactionsControllerProvider.notifier).load();
         unawaited(_refreshAverages());
+        unawaited(_autoCheckForUpdate());
         unawaited(
           ref
               .read(reminderControllerProvider.notifier)
@@ -84,6 +87,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         );
       }
     });
+  }
+
+  Future<void> _autoCheckForUpdate() async {
+    await ref.read(updateControllerProvider.notifier).checkForUpdateIfNeeded();
+    if (!mounted) return;
+    final updateState = ref.read(updateControllerProvider);
+    if (updateState.status == UpdateStatus.available) {
+      await showUpdateDialog(
+        context,
+        force: updateState.release?.isForce ?? false,
+      );
+    }
   }
 
   Future<void> _refreshAverages() async {
