@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -5,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:sukutumbuh_mobile/core/offline/offline_providers.dart';
 import 'package:sukutumbuh_mobile/features/auth/providers/auth_providers.dart';
 import 'package:sukutumbuh_mobile/features/reminders/providers/reminder_providers.dart';
+import 'package:sukutumbuh_mobile/features/update/providers/update_providers.dart';
 import 'package:sukutumbuh_mobile/main.dart';
 
 import 'fakes.dart';
@@ -18,6 +21,9 @@ Widget buildTestApp(
   FakeSavingsApi? savingsApi,
   FakeReminderNotificationGateway? reminderGateway,
   FakePasswordResetApi? passwordResetApi,
+  FakeGithubReleaseApi? releaseApi,
+  FakeAppVersionInfoReader? versionReader,
+  FakeUpdateInstaller? installer,
 ]) {
   return ProviderScope(
     overrides: [
@@ -36,6 +42,18 @@ Widget buildTestApp(
       offlineStoreProvider.overrideWithValue(offlineStore ?? FakeOfflineStore()),
       connectivityGatewayProvider.overrideWithValue(
         connectivity ?? FakeConnectivityGateway(),
+      ),
+      githubReleaseApiProvider.overrideWithValue(
+        releaseApi ?? FakeGithubReleaseApi(),
+      ),
+      appVersionInfoReaderProvider.overrideWithValue(
+        versionReader ?? FakeAppVersionInfoReader(),
+      ),
+      updateInstallerProvider.overrideWithValue(
+        installer ?? FakeUpdateInstaller(),
+      ),
+      updateTempDirectoryProvider.overrideWithValue(
+        () async => Directory.systemTemp,
       ),
     ],
     child: const SukuTumbuhApp(),

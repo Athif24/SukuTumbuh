@@ -17,6 +17,8 @@ import '../../auth/providers/auth_providers.dart';
 import '../../auth/screens/login_screen.dart';
 import '../../home/providers/profile_provider.dart';
 import '../../transactions/providers/offline_sync_controller.dart';
+import '../../update/providers/update_providers.dart';
+import '../../update/widgets/update_dialog.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
@@ -72,6 +74,36 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         const SnackBar(content: Text('Kata sandi diubah')),
       );
     }
+  }
+
+  Future<void> _checkForUpdate() async {
+    final outcome = await ref.read(updateControllerProvider.notifier).checkManual();
+    if (!mounted) return;
+    switch (outcome) {
+      case ManualCheckOutcome.updateAvailable:
+        final release = ref.read(updateControllerProvider).release;
+        await showUpdateDialog(
+          context,
+          force: release?.isForce ?? false,
+        );
+        return;
+      case ManualCheckOutcome.upToDate:
+        _showUpdateMessage('Aplikasi sudah versi terbaru');
+        return;
+      case ManualCheckOutcome.notFound:
+        _showUpdateMessage('Belum ada rilis');
+        return;
+      case ManualCheckOutcome.rateLimited:
+        _showUpdateMessage('Terlalu banyak permintaan, coba lagi nanti');
+        return;
+      case ManualCheckOutcome.failed:
+        _showUpdateMessage('Gagal memeriksa pembaruan. Periksa internet.');
+        return;
+    }
+  }
+
+  void _showUpdateMessage(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _confirmSignOut() async {
@@ -364,6 +396,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         .requestPermissionFromUser(),
                   ),
                   const SizedBox(height: 12),
+                  _AppUpdateSection(
+                    onCheck: _checkForUpdate,
+                  ),
+                  const SizedBox(height: 12),
                   if (_successMessage != null) ...[
                     Container(
                       padding: const EdgeInsets.all(12),
@@ -420,6 +456,63 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _AppUpdateSection extends ConsumerWidget {
+  const _AppUpdateSection({required this.onCheck});
+
+  final VoidCallback onCheck;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final versionAsync = ref.watch(installedAppVersionProvider);
+    final updateState = ref.watch(updateControllerProvider);
+    final versionLabel = versionAsync.maybeWhen(
+      data: (info) => 'Versi ${info.version}',
+      orElse: () => 'Versi -',
+    );
+    final checking = updateState.status == UpdateStatus.checking;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text(
+          'Aplikasi',
+          style: TextStyle(
+            fontFamily: AppFonts.title,
+            fontSize: 12,
+            color: AppColors.border,
+          ),
+        ),
+        const SizedBox(height: 8),
+        AppCard(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  versionLabel,
+                  style: const TextStyle(
+                    color: AppColors.border,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              SizedBox(
+                width: 160,
+                child: AppButton(
+                  label: 'Cek Pembaruan',
+                  isLoading: checking,
+                  onPressed: checking ? null : onCheck,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
