@@ -64,7 +64,9 @@ class _UpdateDialogState extends ConsumerState<_UpdateDialog> {
     final release = state.release;
     final installed = state.installedVersion ?? '-';
     final latest = release?.version ?? '-';
-    final body = (release?.body ?? '').trim();
+    final body = (release?.body ?? '')
+        .replaceAll(RegExp(r'\[force\]', caseSensitive: false), '')
+        .trim();
     final isDownloading = state.status == UpdateStatus.downloading;
     final isFailed =
         state.status == UpdateStatus.downloadFailed ||

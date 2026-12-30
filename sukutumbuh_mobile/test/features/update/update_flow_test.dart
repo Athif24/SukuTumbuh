@@ -59,6 +59,39 @@ void main() {
       },
     );
 
+    testWidgets('body "[FORCE]\\r\\nUji pembaruan" menampilkan teks tanpa tag', (
+      tester,
+    ) async {
+      final release = _release(force: true, body: '[FORCE]\r\nUji pembaruan');
+      await _pumpDialogHost(tester, release: release, force: release.isForce);
+
+      expect(find.text('Uji pembaruan'), findsOneWidget);
+      expect(_findTextWithForceTag(), findsNothing);
+      expect(find.text('Nanti Saja'), findsNothing);
+    });
+
+    testWidgets('tag huruf kecil di tengah teks ikut dihapus', (tester) async {
+      final release = _release(
+        body: 'Perbaikan [force] bug dan [FoRcE] lainnya',
+      );
+      await _pumpDialogHost(tester, release: release, force: release.isForce);
+
+      expect(find.text('Perbaikan  bug dan  lainnya'), findsOneWidget);
+      expect(_findTextWithForceTag(), findsNothing);
+      expect(find.text('Nanti Saja'), findsOneWidget);
+    });
+
+    testWidgets('body hanya berisi [FORCE] menampilkan teks fallback', (
+      tester,
+    ) async {
+      final release = _release(force: true, body: '[FORCE]');
+      await _pumpDialogHost(tester, release: release, force: release.isForce);
+
+      expect(find.text('Perbaikan dan peningkatan.'), findsOneWidget);
+      expect(_findTextWithForceTag(), findsNothing);
+      expect(find.text('Nanti Saja'), findsNothing);
+    });
+
     testWidgets(
       'menampilkan progress dan membatalkan unduhan saat Nanti Saja',
       (tester) async {
@@ -346,11 +379,18 @@ void main() {
   });
 }
 
-AppRelease _release({bool force = false}) {
+Finder _findTextWithForceTag() {
+  final pattern = RegExp(r'\[force\]', caseSensitive: false);
+  return find.byWidgetPredicate(
+    (widget) => widget is Text && pattern.hasMatch(widget.data ?? ''),
+  );
+}
+
+AppRelease _release({bool force = false, String? body}) {
   return AppRelease(
     tagName: 'v1.0.1',
     version: '1.0.1',
-    body: force ? '[FORCE] Harus update' : 'Perbaikan bug.',
+    body: body ?? (force ? '[FORCE] Harus update' : 'Perbaikan bug.'),
     apkUrl: 'https://example.com/app.apk',
     apkSize: 100,
     isForce: force,
