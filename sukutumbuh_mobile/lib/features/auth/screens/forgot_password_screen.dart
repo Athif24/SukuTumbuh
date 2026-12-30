@@ -89,15 +89,19 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
       _successMessage = null;
     });
 
+    final submittedEmail = _emailController.text.trim();
+
     try {
       await ref
           .read(passwordResetApiProvider)
-          .sendPasswordResetEmail(_emailController.text.trim());
+          .sendPasswordResetEmail(submittedEmail);
       if (!mounted) return;
       ref
           .read(passwordResetCooldownProvider.notifier)
           .setUntil(DateTime.now().add(const Duration(seconds: 60)));
-      setState(() => _successMessage = neutralPasswordResetMessage);
+      setState(
+        () => _successMessage = passwordResetSuccessMessage(submittedEmail),
+      );
       _syncCooldownTicker();
     } on BackendFailure catch (error) {
       if (!mounted) return;
