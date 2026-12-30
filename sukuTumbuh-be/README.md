@@ -1,4 +1,6 @@
-# sukutumbuh-be
+# sukuTumbuh-be
+
+Bahasa Indonesia | [English](README.en.md)
 
 Backend SukuTumbuh menggunakan HonoJS + TypeScript, Neon (PostgreSQL), Drizzle ORM, dan Zod. Target deployment: Vercel.
 
@@ -12,7 +14,19 @@ Backend SukuTumbuh menggunakan HonoJS + TypeScript, Neon (PostgreSQL), Drizzle O
 npm install
 cp .env.example .env
 ```
-Isi `DATABASE_URL` dan `FIREBASE_PROJECT_ID` di file `.env` (file `.env` tidak tersimpan di Git). Jangan menulis nilai asli ke `.env.example`.
+Isi variabel di file `.env` (file `.env` tidak tersimpan di Git). Jangan menulis nilai asli ke `.env.example`. Nama variabel dari `.env.example`:
+
+| Variabel | Kegunaan |
+|---|---|
+| `DATABASE_URL` | Connection string PostgreSQL Neon |
+| `PORT` | Port server lokal (default 3000 bila tidak diisi) |
+| `FIREBASE_PROJECT_ID` | Project ID Firebase untuk verifikasi ID token |
+| `FIREBASE_CLIENT_EMAIL` | Email service account Firebase untuk membuat tautan reset sandi |
+| `FIREBASE_PRIVATE_KEY` | Private key service account Firebase untuk membuat tautan reset sandi |
+| `SMTP_USER` | Akun Gmail pengirim email Lupa sandi |
+| `SMTP_PASS` | App Password Gmail untuk mengirim email Lupa sandi |
+
+`FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`, `SMTP_USER`, dan `SMTP_PASS` diperlukan untuk fitur Lupa sandi.
 
 ## Script
 | Perintah | Fungsi |
@@ -25,6 +39,15 @@ Isi `DATABASE_URL` dan `FIREBASE_PROJECT_ID` di file `.env` (file `.env` tidak t
 | `npm run db:push` | Push skema langsung ke database (untuk pengembangan lokal) |
 
 `drizzle.config.ts` memuat `.env` otomatis melalui `import 'dotenv/config'`.
+
+## Migrasi database
+Setelah `DATABASE_URL` diisi, jalankan migrasi:
+
+```sh
+npm run db:migrate
+```
+
+File migrasi berada di `drizzle/`. Gunakan `npm run db:generate` untuk membuat migrasi baru dari `src/db/schema.ts`; `npm run db:push` hanya untuk pengembangan lokal.
 
 ## Endpoint
 Semua endpoint `/me`, `/transactions`, dan `/savings` memerlukan header `Authorization: Bearer <Firebase ID token>` (diverifikasi dengan public key Google, RS256, `iss`/`aud` sesuai `FIREBASE_PROJECT_ID`, toleransi jam 60 detik). Token tidak ada atau tidak valid → `401 { "error": "Unauthorized" }`.
@@ -64,7 +87,7 @@ Semua data di-scope per `firebaseUid`. Target tidak ada atau milik user lain →
 - `POST /savings/targets/:id/entries` → body `{ id?: UUID, type: "deposit"|"withdraw", amount: number bulat > 0, note?: string 0–100 (default ''), date: "YYYY-MM-DD" }`; mengembalikan **DTO entri saja** (`{ id, targetId, type, amount, note, date, createdAt }`). `id` opsional idempoten: `201` baru, `200` replay milik sendiri (body diabaikan, termasuk walau `savedAmount` sudah berubah), `409 ID_CONFLICT` bila id milik user lain. Target tidak ada/milik user lain → `404`. Penarikan melebihi `savedAmount` → `409 { "error": "Insufficient savings balance", "code": "INSUFFICIENT_SAVINGS" }`. Setoran boleh melebihi `targetAmount` dan tidak dibatasi saldo tersedia.
 - `DELETE /savings/entries/:id` → `204`; `404` bila entri tidak ada/milik user lain; `409 INSUFFICIENT_SAVINGS` bila menghapus `deposit` akan membuat `savedAmount` target negatif (menghapus `withdraw` selalu boleh).
 
-**Konkurensi (READ COMMITTED, tanpa `saved_amount` & tanpa retry `40001`):** mutasi entri memakai satu transaksi non-interaktif (`sql.transaction(..., { isolationLevel: 'ReadCommitted' })` di produksi; runner injectable di test PGlite) berisi statement 1 `SELECT id FROM savings_targets WHERE id = $1 AND user_id = $2 FOR UPDATE`, lalu statement 2 `INSERT ... ON CONFLICT (id) DO NOTHING` (atau `DELETE`) yang **juga** memeriksa kepemilikan target dan `savedAmount` pada snapshot baru. Kunci target men serialization dua mutasi bersamaan; statement 2 melihat saldo setelah commit sebelumnya, sehingga `savedAmount` tidak pernah negatif dan idempotensi tetap terjaga.
+**Konkurensi (READ COMMITTED, tanpa `saved_amount` & tanpa retry `40001`):** mutasi entri memakai satu transaksi non-interaktif (`sql.transaction(..., { isolationLevel: 'ReadCommitted' })` di produksi; runner injectable di test PGlite) berisi statement 1 `SELECT id FROM savings_targets WHERE id = $1 AND user_id = $2 FOR UPDATE`, lalu statement 2 `INSERT ... ON CONFLICT (id) DO NOTHING` (atau `DELETE`) yang **juga** memeriksa kepemilikan target dan `savedAmount` pada snapshot baru. Kunci target menserialkan dua mutasi bersamaan; statement 2 melihat saldo setelah commit sebelumnya, sehingga `savedAmount` tidak pernah negatif dan idempotensi tetap terjaga.
 
 **Kontrak error untuk antrean offline mobile:**
 
@@ -83,4 +106,12 @@ Semua data di-scope per `firebaseUid`. Target tidak ada atau milik user lain →
 - Tidak ada `PATCH /savings/entries/:id`.
 
 ## Deploy Vercel
-`src/index.ts` mengekspor app Hono sebagai `export default app` (tanpa menjalankan server sendiri). Set environment variable `DATABASE_URL` dan `FIREBASE_PROJECT_ID` di pengaturan project Vercel. Semua import relatif memakai ekstensi `.js` agar aman saat dijalankan sebagai ESM.
+`src/index.ts` mengekspor app Hono sebagai `export default app` (tanpa menjalankan server sendiri). Set environment variable `DATABASE_URL`, `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`, `SMTP_USER`, dan `SMTP_PASS` di pengaturan project Vercel. Semua import relatif memakai ekstensi `.js` agar aman saat dijalankan sebagai ESM.
+
+## Catatan dependensi
+`jwks-rsa` di-override ke `^3.2.2` di `package.json` (bagian `overrides`). **Jangan dilepas**: versi 4 gagal di Vercel dengan `ERR_REQUIRE_ESM` karena tidak kompatibel dengan `firebase-admin` yang memakai CJS.
+
+## Email Lupa sandi
+`POST /api/auth/forgot-password` mengirim tautan atur ulang kata sandi lewat Gmail SMTP (`smtp.gmail.com`, port `465`, `secure: true`) dengan `SMTP_USER` dan `SMTP_PASS`; tautan dibuat oleh `firebase-admin` (`generatePasswordResetLink`) memakai `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`, dan `FIREBASE_PROJECT_ID`.
+
+Rate limit disimpan di Neon pada tabel `password_reset_attempts` (cooldown 60 detik per email, batas 5 permintaan per jam per email, 10 per jam per IP, 100 per hari global); bila terkena batas, respons `429` dengan header `Retry-After`. Respons sukses bersifat netral: `Jika email terdaftar, tautan sudah dikirim. Cek Kotak Masuk, lalu folder Spam.` Email bisa masuk **Spam**, jadi periksa juga folder tersebut.
