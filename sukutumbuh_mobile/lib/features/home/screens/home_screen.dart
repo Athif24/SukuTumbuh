@@ -90,8 +90,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Future<void> _autoCheckForUpdate() async {
-    await ref.read(updateControllerProvider.notifier).checkForUpdateIfNeeded();
-    if (!mounted) return;
+    final foundUpdate = await ref
+        .read(updateControllerProvider.notifier)
+        .checkForUpdateIfNeeded();
+    if (!mounted || !foundUpdate) return;
     final updateState = ref.read(updateControllerProvider);
     if (updateState.status == UpdateStatus.available) {
       await showUpdateDialog(

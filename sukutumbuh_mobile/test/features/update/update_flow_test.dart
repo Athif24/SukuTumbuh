@@ -3,10 +3,13 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:sukutumbuh_mobile/features/home/screens/home_screen.dart';
 import 'package:sukutumbuh_mobile/features/update/data/github_release_api.dart';
 import 'package:sukutumbuh_mobile/features/update/models/app_release.dart';
 import 'package:sukutumbuh_mobile/features/update/providers/update_providers.dart';
 import 'package:sukutumbuh_mobile/features/update/widgets/update_dialog.dart';
+import 'package:sukutumbuh_mobile/shared/widgets/app_button.dart';
 
 import '../../fakes.dart';
 import '../../widget_test.dart';
@@ -177,6 +180,89 @@ void main() {
         expect(find.text('Pasang'), findsOneWidget);
         expect(find.text('Unduh lewat browser'), findsOneWidget);
         expect(installer.calls, contains('installApk'));
+      },
+    );
+  });
+
+  group('Beranda - auto-check update', () {
+    testWidgets(
+      'HomeScreen dibuat ulang setelah dialog ditutup tidak menampilkan dialog lagi',
+      (tester) async {
+        final auth = FakeAuthGateway();
+        final api = FakeProfileApi(auth);
+        final txApi = FakeTransactionsApi(auth);
+        final releaseApi = FakeGithubReleaseApi()
+          ..result = ReleaseCheckResult.update(_release());
+        addTearDown(() async {
+          auth.dispose();
+          await Future<void>.delayed(Duration.zero);
+        });
+        await auth.signInAs('uid-1', name: 'Andi');
+
+        String location() =>
+            (tester.widget<MaterialApp>(find.byType(MaterialApp)).routerConfig
+                    as GoRouter)
+                .state
+                .matchedLocation;
+        int fetchCount() => releaseApi.calls
+            .where((call) => call.startsWith('fetchLatestRelease:'))
+            .length;
+
+        await tester.pumpWidget(
+          buildTestApp(
+            auth,
+            api,
+            txApi,
+            null,
+            null,
+            null,
+            null,
+            null,
+            releaseApi,
+            FakeAppVersionInfoReader(version: '1.0.0'),
+            FakeUpdateInstaller(),
+          ),
+        );
+        await settle(tester);
+        await tester.pumpAndSettle();
+
+        // Cold start: auto-check menemukan update dan menampilkan dialog.
+        expect(find.text('Pembaruan tersedia'), findsOneWidget);
+        expect(fetchCount(), 1);
+
+        await tester.tap(find.text('Nanti Saja'));
+        await tester.pumpAndSettle();
+        expect(find.text('Pembaruan tersedia'), findsNothing);
+
+        // Logout lewat UI Profil agar HomeScreen di-dispose oleh router.
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Profil'));
+        await settle(tester);
+        await scrollUntilFound(
+          tester,
+          find.widgetWithText(AppButton, 'Keluar'),
+        );
+        await tester.tap(find.widgetWithText(AppButton, 'Keluar'));
+        await settle(tester);
+        await tester.tap(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.widgetWithText(FilledButton, 'Keluar'),
+          ),
+        );
+        await settleRoute(tester);
+        expect(location(), '/login');
+        expect(find.byType(HomeScreen), findsNothing);
+
+        // Login lagi dalam proses aplikasi sama: HomeScreen dibuat ulang.
+        await auth.signInAs('uid-1', name: 'Andi');
+        await settleRoute(tester);
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpAndSettle();
+
+        expect(location(), '/');
+        expect(find.byType(HomeScreen), findsOneWidget);
+        expect(find.text('Pembaruan tersedia'), findsNothing);
+        expect(fetchCount(), 1);
       },
     );
   });

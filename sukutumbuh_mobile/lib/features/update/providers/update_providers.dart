@@ -124,8 +124,9 @@ class UpdateController extends Notifier<UpdateState> {
       ref.read(updateTempDirectoryProvider);
 
   /// Cek otomatis: sekali per cold start, diam untuk semua error/tidak ada update.
-  Future<void> checkForUpdateIfNeeded() async {
-    if (state.hasCheckedThisSession || state.isBusy) return;
+  /// Mengembalikan `true` hanya jika pemanggilan ini menemukan pembaruan.
+  Future<bool> checkForUpdateIfNeeded() async {
+    if (state.hasCheckedThisSession || state.isBusy) return false;
     state = state.copyWith(
       hasCheckedThisSession: true,
       status: UpdateStatus.checking,
@@ -135,7 +136,7 @@ class UpdateController extends Notifier<UpdateState> {
       final result = await _api.fetchLatestRelease(
         installedVersion: info.version,
       );
-      if (!ref.mounted) return;
+      if (!ref.mounted) return false;
       if (result.hasUpdate) {
         state = state.copyWith(
           status: UpdateStatus.available,
@@ -145,17 +146,20 @@ class UpdateController extends Notifier<UpdateState> {
           message: null,
           downloadedPath: null,
         );
+        return true;
       } else {
         state = state.copyWith(
           status: UpdateStatus.idle,
           installedVersion: info.version,
           message: null,
         );
+        return false;
       }
     } catch (_) {
-      if (!ref.mounted) return;
+      if (!ref.mounted) return false;
       // Auto-check: semua error diam.
       state = state.copyWith(status: UpdateStatus.idle, message: null);
+      return false;
     }
   }
 
