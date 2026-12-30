@@ -1,8 +1,8 @@
 import 'auth_gateway.dart';
 
 /// Ditentukan di aplikasi (tidak bergantung pada `message` dari server).
-const String neutralPasswordResetMessage =
-    'Jika email terdaftar, tautan sudah dikirim. Cek Kotak Masuk dan folder Spam. Kalau ada di Spam, tandai "Bukan spam".';
+String passwordResetSuccessMessage(String email) =>
+    'Jika $email terdaftar, tautan sudah dikirim. Cek Kotak Masuk dan folder Spam. Kalau ada di Spam, tandai "Bukan spam".';
 
 String mapAuthError(Object error) {
   if (error is AccountDeleteFailure) return error.message;

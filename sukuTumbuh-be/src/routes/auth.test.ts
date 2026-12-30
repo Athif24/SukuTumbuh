@@ -214,19 +214,25 @@ describe('POST /api/auth/forgot-password — sukses & isi email', () => {
       assert.ok(sent.html.includes(color), `HTML memuat warna ${color}`);
     }
     assert.ok(sent.html.includes('>Buat kata sandi baru</a>'));
-    assert.ok(sent.html.includes('tautan cadangan'));
+    assert.ok(!sent.html.includes('tautan cadangan'));
+    assert.ok(!sent.html.includes('salin dan buka'));
     assert.ok(sent.html.includes('Jika bukan kamu yang meminta, abaikan email ini. Kata sandimu tidak berubah.'));
+    assert.ok(sent.html.includes('SukuTumbuh - aplikasi pencatat keuangan'));
 
     const escapedLink = FAKE_LINK.replace(/&/g, '&amp;');
     assert.ok(sent.html.includes(`href="${escapedLink}"`));
     assert.ok(!sent.html.includes(`href="${FAKE_LINK}"`));
+    assert.equal(sent.html.match(new RegExp(escapedLink.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'))?.length ?? 0, 1);
     assert.ok(!sent.html.toLowerCase().includes('<img'));
     assert.ok(!sent.html.includes('src="http'));
 
     assert.ok(sent.text.includes(FAKE_LINK));
     assert.ok(sent.text.includes('Buat kata sandi baru'));
-    assert.ok(sent.text.includes('tautan cadangan'));
+    assert.ok(!sent.text.includes('tautan cadangan'));
+    assert.ok(!sent.text.includes('salin dan buka'));
+    assert.equal(sent.text.split(FAKE_LINK).length - 1, 1);
     assert.ok(sent.text.includes(PASSWORD_RESET_IGNORE_NOTE));
+    assert.ok(sent.text.includes('SukuTumbuh - aplikasi pencatat keuangan'));
 
     assert.equal(await countAttempts(), 1);
     const stored = await client.query<{ email_hash: string; ip_hash: string }>(

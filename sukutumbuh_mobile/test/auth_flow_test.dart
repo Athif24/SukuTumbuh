@@ -261,17 +261,27 @@ void main() {
       await tester.tap(find.widgetWithText(AppButton, 'Kirim tautan'));
       await settle(tester);
 
+      final expectedMessage = passwordResetSuccessMessage('tidakada@example.com');
       expect(
-        neutralPasswordResetMessage,
-        'Jika email terdaftar, tautan sudah dikirim. Cek Kotak Masuk dan folder Spam. Kalau ada di Spam, tandai "Bukan spam".',
+        expectedMessage,
+        'Jika tidakada@example.com terdaftar, tautan sudah dikirim. Cek Kotak Masuk dan folder Spam. Kalau ada di Spam, tandai "Bukan spam".',
       );
-      expect(find.text(neutralPasswordResetMessage), findsOneWidget);
+      expect(find.text(expectedMessage), findsOneWidget);
       expect(
         resetApi.calls,
         ['POST /api/auth/forgot-password:tidakada@example.com'],
       );
       expect(auth.calls, isEmpty);
       expect(find.byType(CircularProgressIndicator), findsNothing);
+
+      // Pesan sukses memakai email yang dikirim dan tidak berubah saat field diedit.
+      await tester.enterText(field('Email'), 'lain@example.com');
+      await settle(tester);
+      expect(find.text(expectedMessage), findsOneWidget);
+      expect(
+        find.text(passwordResetSuccessMessage('lain@example.com')),
+        findsNothing,
+      );
     });
 
     testWidgets('Cooldown Lupa Sandi bertahan lintas navigasi & tombol nonaktif',
@@ -368,7 +378,10 @@ void main() {
         find.text('Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi'),
         findsOneWidget,
       );
-      expect(find.text(neutralPasswordResetMessage), findsNothing);
+      expect(
+        find.text(passwordResetSuccessMessage('andi@example.com')),
+        findsNothing,
+      );
       final button = tester.widget<AppButton>(
         find.widgetWithText(AppButton, 'Kirim ulang (42)'),
       );

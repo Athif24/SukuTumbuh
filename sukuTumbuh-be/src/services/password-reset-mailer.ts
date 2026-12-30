@@ -75,10 +75,9 @@ export function buildPasswordResetEmailContent(link: string): PasswordResetEmail
     'Buat kata sandi baru:',
     link,
     '',
-    'Jika tombol atau tautan tidak berfungsi, salin dan buka tautan cadangan berikut di browser:',
-    link,
-    '',
     PASSWORD_RESET_IGNORE_NOTE,
+    '',
+    'SukuTumbuh - aplikasi pencatat keuangan',
   ].join('\n');
 
   const html = `<!DOCTYPE html>
@@ -100,9 +99,8 @@ export function buildPasswordResetEmailContent(link: string): PasswordResetEmail
               <p style="margin:0 0 24px;text-align:center;">
                 <a href="${escapedLink}" style="display:inline-block;background-color:#1B4D2E;color:#FFFDF9;text-decoration:none;padding:12px 24px;border-radius:8px;font-weight:bold;">Buat kata sandi baru</a>
               </p>
-              <p style="margin:0 0 8px;font-size:14px;color:#3B281E;">Jika tombol tidak berfungsi, salin dan buka tautan cadangan berikut di browser:</p>
-              <p style="margin:0 0 24px;font-size:13px;word-break:break-all;color:#3B281E;"><a href="${escapedLink}" style="color:#1B4D2E;text-decoration:underline;">${escapedLink}</a></p>
-              <p style="margin:0;font-size:13px;color:#3B281E;">${PASSWORD_RESET_IGNORE_NOTE}</p>
+              <p style="margin:0 0 24px;font-size:13px;color:#3B281E;">${PASSWORD_RESET_IGNORE_NOTE}</p>
+              <p style="margin:0;font-size:12px;color:#3B281E;">SukuTumbuh - aplikasi pencatat keuangan</p>
             </td>
           </tr>
         </table>
