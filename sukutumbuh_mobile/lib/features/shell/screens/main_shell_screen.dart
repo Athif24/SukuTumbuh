@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/theme/app_colors.dart';
+import '../../../shared/motion/app_motion.dart';
 
 class MainShellScreen extends StatelessWidget {
   const MainShellScreen({super.key, required this.navigationShell});
@@ -34,8 +35,15 @@ class MainShellScreen extends StatelessWidget {
     final onProfile = location == '/profile';
     final current = navigationShell.currentIndex;
     final atBeranda = current == 0 && !onProfile;
+    // isCurrent di level shell ikut berubah saat rute bertingkat (mis. detail
+    // target) di-push/di-pop di navigator root, sehingga layar di bawahnya
+    // mendapat sinyal kunjungan ulang tepat sebelum frame pertama ditampilkan.
+    final visitKey = '$current:${GoRouterState.of(context).uri}:'
+        '${ModalRoute.isCurrentOf(context)}';
 
-    return PopScope(
+    return ScreenVisitScope(
+      visitKey: visitKey,
+      child: PopScope(
       canPop: atBeranda,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && !atBeranda) context.go('/');
@@ -103,6 +111,7 @@ class MainShellScreen extends StatelessWidget {
             ),
           ),
         ),
+      ),
       ),
     );
   }

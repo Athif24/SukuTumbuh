@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/offline/offline_providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/currency_formatter.dart';
+import '../../../shared/widgets/animated_value.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_top_bar.dart';
 import '../../../shared/widgets/hard_shadow.dart';
@@ -199,10 +200,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: Text(
-                    summaryState.value == null
-                        ? '—'
-                        : formatRupiah(summaryState.value!.totalSavings),
+                  child: AnimatedRupiah(
+                    value: summaryState.value?.totalSavings,
                     textAlign: TextAlign.right,
                     style: const TextStyle(
                       color: AppColors.primary,
@@ -605,8 +604,7 @@ class _SummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final amountText = amount == null ? '—' : formatRupiah(amount!);
-    final estimatedChars = amountText.length;
+    final estimatedChars = amount == null ? 1 : formatRupiah(amount!).length;
     final fontSize = compact
         ? (estimatedChars > 14
             ? 10.0
@@ -643,8 +641,8 @@ class _SummaryCard extends StatelessWidget {
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: Text(
-              amountText,
+            child: AnimatedRupiah(
+              value: amount,
               maxLines: 1,
               style: TextStyle(
                 color: amountColor,

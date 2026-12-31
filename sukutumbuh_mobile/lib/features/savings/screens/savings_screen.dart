@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/offline/offline_providers.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../shared/widgets/animated_value.dart';
 import '../../../shared/widgets/app_button.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_top_bar.dart';
@@ -199,12 +200,8 @@ class _TotalSavingsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final amountText = formatRupiah(totalSavings);
-    final fontSize = amountText.length > 16
-        ? 12.0
-        : amountText.length > 13
-            ? 14.0
-            : 16.0;
+    final length = formatRupiah(totalSavings).length;
+    final fontSize = length > 16 ? 12.0 : length > 13 ? 14.0 : 16.0;
     return AppCard(
       color: AppColors.goldLight,
       child: Column(
@@ -227,8 +224,8 @@ class _TotalSavingsCard extends StatelessWidget {
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: Text(
-              amountText,
+            child: AnimatedRupiah(
+              value: totalSavings,
               style: TextStyle(
                 color: AppColors.border,
                 fontFamily: AppFonts.title,
