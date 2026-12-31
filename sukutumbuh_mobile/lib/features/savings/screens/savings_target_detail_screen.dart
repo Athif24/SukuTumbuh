@@ -9,6 +9,7 @@ import '../../../shared/widgets/app_button.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_top_bar.dart';
 import '../../../shared/widgets/hard_shadow.dart';
+import '../../../shared/widgets/skeleton_shimmer.dart';
 import '../../auth/screens/login_screen.dart';
 import '../../transactions/models/queued_transaction.dart';
 import '../models/savings_entry.dart';
@@ -242,11 +243,9 @@ class _SavingsTargetDetailScreenState
             ),
             Expanded(
               child: target == null
-                  ? Center(
-                      child: viewState.hasLoaded || viewState.error != null
-                          ? const Text('Target tidak ditemukan')
-                          : const CircularProgressIndicator(),
-                    )
+                  ? viewState.hasLoaded || viewState.error != null
+                      ? const Center(child: Text('Target tidak ditemukan'))
+                      : const _TargetDetailSkeleton()
                   : LayoutBuilder(
                       builder: (context, constraints) {
                         final header = _buildHeader(
@@ -377,12 +376,7 @@ class _SavingsTargetDetailScreenState
 
   List<Widget> _buildEntries(SavingsEntriesState entriesState) {
     if (entriesState.isLoading && entriesState.items.isEmpty) {
-      return [
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 24),
-          child: Center(child: CircularProgressIndicator()),
-        ),
-      ];
+      return [const _EntriesSkeleton()];
     }
     if (entriesState.error != null && entriesState.items.isEmpty) {
       return [
@@ -427,21 +421,24 @@ class _SavingsTargetDetailScreenState
       ];
     }
     return [
-      AppCard(
-        padding: const EdgeInsets.symmetric(
-          horizontal: 14,
-          vertical: 4,
-        ),
-        child: Column(
-          children: [
-            for (int i = 0; i < entriesState.items.length; i++) ...[
-              if (i > 0) const Divider(height: 1),
-              SavingsEntryTile(
-                entry: entriesState.items[i],
-                onTap: () => _onEntryTap(entriesState.items[i]),
-              ),
+      HardShadow(
+        interactive: true,
+        child: AppCard(
+          padding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 4,
+          ),
+          child: Column(
+            children: [
+              for (int i = 0; i < entriesState.items.length; i++) ...[
+                if (i > 0) const Divider(height: 1),
+                SavingsEntryTile(
+                  entry: entriesState.items[i],
+                  onTap: () => _onEntryTap(entriesState.items[i]),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
       if (entriesState.needsOnlineForMore) ...[
@@ -575,6 +572,121 @@ class _TargetSummaryCard extends StatelessWidget {
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+/// Skeleton halaman Detail Target saat target belum tersedia.
+class _TargetDetailSkeleton extends StatelessWidget {
+  const _TargetDetailSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SkeletonShimmer(
+            builder: (context, progress) => AppCard(
+              color: AppColors.goldLight,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SkeletonShimmer.goldBar(progress, height: 10, width: 60),
+                  const SizedBox(height: 8),
+                  SkeletonShimmer.goldBar(progress, height: 18, width: 130),
+                  const SizedBox(height: 8),
+                  SkeletonShimmer.goldBar(progress, height: 12, width: 160),
+                  const SizedBox(height: 12),
+                  SkeletonShimmer.goldBar(progress, height: 16),
+                  const SizedBox(height: 10),
+                  SkeletonShimmer.goldBar(progress, height: 12, width: 120),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: SkeletonShimmer(
+                  builder: (context, progress) => AppCard(
+                    child: Center(
+                      child: SkeletonShimmer.bar(
+                        progress,
+                        height: 16,
+                        width: 70,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: SkeletonShimmer(
+                  builder: (context, progress) => AppCard(
+                    child: Center(
+                      child: SkeletonShimmer.bar(
+                        progress,
+                        height: 16,
+                        width: 70,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          SkeletonShimmer(
+            builder: (context, progress) =>
+                SkeletonShimmer.bar(progress, height: 20, width: 80),
+          ),
+          const SizedBox(height: 8),
+          const _EntriesSkeleton(),
+        ],
+      ),
+    );
+  }
+}
+
+/// Skeleton daftar riwayat setoran/penarikan.
+class _EntriesSkeleton extends StatelessWidget {
+  const _EntriesSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    return SkeletonShimmer(
+      builder: (context, progress) => AppCard(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+        child: Column(
+          children: [
+            for (var i = 0; i < 3; i++) ...[
+              if (i > 0) const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SkeletonShimmer.bar(progress, height: 14, width: 140),
+                          const SizedBox(height: 4),
+                          SkeletonShimmer.bar(progress, height: 10, width: 90),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    SkeletonShimmer.bar(progress, height: 12, width: 72),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

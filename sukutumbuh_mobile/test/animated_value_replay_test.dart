@@ -5,6 +5,7 @@ import 'package:sukutumbuh_mobile/features/savings/models/savings_target.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/transaction.dart';
 import 'package:sukutumbuh_mobile/shared/motion/app_motion.dart';
 import 'package:sukutumbuh_mobile/shared/widgets/animated_value.dart';
+import 'package:sukutumbuh_mobile/shared/widgets/skeleton_shimmer.dart';
 
 import 'fakes.dart';
 import 'widget_test.dart';
@@ -337,6 +338,18 @@ void main() {
 
       await tester.tap(find.text('Nabung'));
       await tester.pump();
+      // Lama: expect(find.text('Rp0'), findsWidgets) pada frame pertama.
+      // Baru: seluruh kartu Menabung skeleton dulu saat pemuatan pertama;
+      // angka target mulai dari 0 tepat setelah skeleton hilang.
+      expect(find.byType(SkeletonShimmer), findsWidgets);
+      for (
+        var i = 0;
+        i < 40 && find.byType(SkeletonShimmer).evaluate().isNotEmpty;
+        i++
+      ) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(find.byType(SkeletonShimmer), findsNothing);
       expect(find.text('Rp0'), findsWidgets);
       await settle(tester);
       expect(find.textContaining('Rp400.000 dari'), findsWidgets);

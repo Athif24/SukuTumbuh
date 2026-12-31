@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sukutumbuh_mobile/features/auth/screens/login_screen.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/transaction.dart';
 import 'package:sukutumbuh_mobile/shared/widgets/app_card.dart';
+import 'package:sukutumbuh_mobile/shared/widgets/skeleton_shimmer.dart';
 
 import 'fakes.dart';
 import 'widget_test.dart';
@@ -53,7 +54,10 @@ void main() {
     await tester.pumpWidget(buildTestApp(auth, api, txApi));
     await settle(tester);
 
-    expect(find.text('—'), findsNWidgets(4));
+    // Lama: expect(find.text('—'), findsNWidgets(4)); → expect(find.byType(SkeletonShimmer), findsNWidgets(4));
+    // Baru: seluruh kartu Beranda (3 ringkasan + Tabungan + rata-rata + 3 Catatan terbaru) skeleton bersamaan.
+    expect(find.byType(SkeletonShimmer), findsNWidgets(8));
+    expect(find.text('—'), findsNothing);
     expect(find.text('Rp0'), findsNothing);
 
     gate.complete();

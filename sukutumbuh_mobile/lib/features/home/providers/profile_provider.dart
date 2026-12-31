@@ -27,6 +27,14 @@ class ProfileController extends Notifier<AsyncValue<Profile?>> {
     return const AsyncData<Profile?>(null);
   }
 
+  /// True hanya pada pemuatan pertama untuk akun ini, bukan saat refresh.
+  bool get isFirstLoad => state.isLoading && _loadedUid == null;
+
+  /// True selama pemuatan pertama akun ini belum selesai (data/error/offline).
+  bool get isFirstLoadPending =>
+      _loadedUid == null &&
+      ref.read(authGatewayProvider).currentUser?.uid != null;
+
   Future<void> _handleAuthChanged(String? uid) async {
     if (_loading && _loadingUid == uid && _loadedUid != uid) return;
     _clear();

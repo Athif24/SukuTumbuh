@@ -9,6 +9,8 @@ import '../../../shared/widgets/app_button.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_top_bar.dart';
 import '../../../shared/widgets/hard_shadow.dart';
+import '../../../shared/widgets/skeleton_shimmer.dart';
+import '../../../shared/widgets/top_loading_bar.dart';
 import '../../auth/screens/login_screen.dart';
 import '../../transactions/models/queued_transaction.dart';
 import '../../transactions/providers/offline_sync_controller.dart';
@@ -46,6 +48,22 @@ class _SavingsScreenState extends ConsumerState<SavingsScreen> {
     final state = ref.watch(savingsViewControllerProvider);
     final summaryState = ref.watch(transactionSummaryControllerProvider);
     final offlineStatus = ref.watch(offlineStatusProvider);
+    // Total tabungan dan kartu target berganti ke data bersamaan pada pemuatan
+    // pertama; bagian yang error/offline langsung memakai tampilan lama.
+    final settledOffline = offlineStatus.isOffline;
+    final targetsFailed = state.error != null && state.targets.isEmpty;
+    final summaryPending =
+        ref.read(transactionSummaryControllerProvider.notifier).isFirstLoadPending &&
+            !summaryState.hasError &&
+            !settledOffline;
+    final targetsPending =
+        ref.read(savingsViewControllerProvider.notifier).isFirstLoadPending &&
+            !targetsFailed &&
+            !settledOffline;
+    final pageFirstLoad = summaryPending || targetsPending;
+    final totalSkeleton =
+        pageFirstLoad && !summaryState.hasError && !settledOffline;
+    final targetsSkeleton = pageFirstLoad && !targetsFailed && !settledOffline;
     final notice = ref.watch(savingsSyncNoticeProvider);
     final totalSavings = summaryState.value?.totalSavings ?? 0;
     final failedCount = state.targets
@@ -60,7 +78,9 @@ class _SavingsScreenState extends ConsumerState<SavingsScreen> {
                   .length,
         );
 
-    return SafeArea(
+    return TopLoadingBar(
+      active: state.isLoading || summaryState.isLoading,
+      child: SafeArea(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -128,7 +148,11 @@ class _SavingsScreenState extends ConsumerState<SavingsScreen> {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-            child: _TotalSavingsCard(totalSavings: totalSavings),
+            child: _TotalSavingsCard(
+              key: const Key('total-savings-card'),
+              totalSavings: totalSavings,
+              isLoading: totalSkeleton,
+            ),
           ),
           Expanded(
             child: RefreshIndicator(
@@ -137,11 +161,8 @@ class _SavingsScreenState extends ConsumerState<SavingsScreen> {
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                 children: [
-                  if (state.isLoading && state.targets.isEmpty) ...[
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 24),
-                      child: Center(child: CircularProgressIndicator()),
-                    ),
+                  if (targetsSkeleton) ...[
+                    SkeletonShimmer.targetCards(count: 2),
                   ] else if (state.targets.isEmpty) ...[
                     AppCard(
                       child: Column(
@@ -189,17 +210,38 @@ class _SavingsScreenState extends ConsumerState<SavingsScreen> {
           ),
         ],
       ),
+      ),
     );
   }
 }
 
 class _TotalSavingsCard extends StatelessWidget {
-  const _TotalSavingsCard({required this.totalSavings});
+  const _TotalSavingsCard({
+    super.key,
+    required this.totalSavings,
+    this.isLoading = false,
+  });
 
   final int totalSavings;
+  final bool isLoading;
 
   @override
   Widget build(BuildContext context) {
+    if (isLoading) {
+      return SkeletonShimmer(
+        builder: (context, progress) => AppCard(
+          color: AppColors.goldLight,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SkeletonShimmer.goldBar(progress, height: 10, width: 100),
+              const SizedBox(height: 12),
+              SkeletonShimmer.goldBar(progress, height: 16, width: 130),
+            ],
+          ),
+        ),
+      );
+    }
     final length = formatRupiah(totalSavings).length;
     final fontSize = length > 16 ? 12.0 : length > 13 ? 14.0 : 16.0;
     return AppCard(

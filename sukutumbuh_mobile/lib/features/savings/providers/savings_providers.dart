@@ -491,6 +491,9 @@ class SavingsViewController extends Notifier<SavingsViewState> {
 
   String? get _uid => ref.read(authGatewayProvider).currentUser?.uid;
 
+  /// True selama pemuatan pertama akun ini belum selesai (data/error/offline).
+  bool get isFirstLoadPending => _loadedUid == null && _uid != null;
+
   /// Mengeluarkan entri/target yang sudah dihapus dari halaman riwayat tambahan
   /// yang di-cache di memori.
   Future<void> _applyEvictions(Set<String> ids) async {

@@ -7,6 +7,8 @@ import '../../../core/theme/app_colors.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_top_bar.dart';
 import '../../../shared/widgets/hard_shadow.dart';
+import '../../../shared/widgets/skeleton_shimmer.dart';
+import '../../../shared/widgets/top_loading_bar.dart';
 import '../../auth/screens/login_screen.dart';
 import '../models/queued_transaction.dart';
 import '../models/transaction.dart';
@@ -173,7 +175,9 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     final offlineStatus = ref.watch(offlineStatusProvider);
     final queued = ref.watch(offlineQueueLookupProvider);
 
-    return SafeArea(
+    return TopLoadingBar(
+      active: state.isLoading,
+      child: SafeArea(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -227,6 +231,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
           ),
         ],
       ),
+      ),
     );
   }
 
@@ -237,11 +242,9 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     if (state.isLoading && state.items.isEmpty) {
       return ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        children: const [
-          SizedBox(height: 120),
-          Center(child: CircularProgressIndicator()),
-          SizedBox(height: 12),
-          Center(child: Text('Memuat riwayat...')),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        children: [
+          SkeletonShimmer.transactionCards(count: 3),
         ],
       );
     }
