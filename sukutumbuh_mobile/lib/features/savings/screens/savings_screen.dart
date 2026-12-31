@@ -225,6 +225,8 @@ class _TotalSavingsCard extends StatelessWidget {
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
             child: AnimatedRupiah(
+              motionKey: 'nabung:total',
+              branch: 4,
               value: totalSavings,
               style: TextStyle(
                 color: AppColors.border,

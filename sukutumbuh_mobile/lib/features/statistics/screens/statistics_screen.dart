@@ -305,6 +305,8 @@ class _AverageCard extends StatelessWidget {
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
             child: AnimatedRupiah(
+              motionKey: 'statistik:$label',
+              branch: 3,
               value: amount,
               maxLines: 1,
               style: TextStyle(
@@ -345,6 +347,8 @@ class _NetCard extends StatelessWidget {
               fit: BoxFit.scaleDown,
               alignment: Alignment.centerRight,
               child: AnimatedRupiah(
+                motionKey: 'statistik:selisih',
+                branch: 3,
                 value: net,
                 showPositiveSign: true,
                 maxLines: 1,

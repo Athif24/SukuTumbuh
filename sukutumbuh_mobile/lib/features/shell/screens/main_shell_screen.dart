@@ -35,14 +35,14 @@ class MainShellScreen extends StatelessWidget {
     final onProfile = location == '/profile';
     final current = navigationShell.currentIndex;
     final atBeranda = current == 0 && !onProfile;
-    // isCurrent di level shell ikut berubah saat rute bertingkat (mis. detail
-    // target) di-push/di-pop di navigator root, sehingga layar di bawahnya
-    // mendapat sinyal kunjungan ulang tepat sebelum frame pertama ditampilkan.
-    final visitKey = '$current:${GoRouterState.of(context).uri}:'
-        '${ModalRoute.isCurrentOf(context)}';
+    // isCurrent di level shell berubah saat rute bertingkat (mis. detail target)
+    // di-push/di-pop di navigator root, sehingga cabang yang tertutup tidak
+    // menggerakkan angka sampai tampil kembali.
+    final shellVisible = ModalRoute.isCurrentOf(context) ?? false;
 
     return ScreenVisitScope(
-      visitKey: visitKey,
+      activeBranch: current,
+      shellVisible: shellVisible,
       child: PopScope(
       canPop: atBeranda,
       onPopInvokedWithResult: (didPop, _) {

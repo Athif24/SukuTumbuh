@@ -10,19 +10,27 @@ import 'fakes.dart';
 import 'widget_test.dart';
 
 Widget rupiahHarness({
-  required String visitKey,
+  required ValueMotionSession session,
+  required String motionKey,
   required int? value,
+  int branch = 0,
+  bool visible = true,
   bool reduceMotion = false,
 }) {
-  return Directionality(
-    textDirection: TextDirection.ltr,
-    child: MediaQuery(
-      data: MediaQueryData(disableAnimations: reduceMotion),
-      child: ScreenVisitScope(
-        visitKey: visitKey,
-        child: AnimatedRupiah(
-          value: value,
-          style: const TextStyle(fontSize: 16),
+  return MediaQuery(
+    data: MediaQueryData(disableAnimations: reduceMotion),
+    child: MaterialApp(
+      home: ValueMotionSessionScope(
+        session: session,
+        child: ScreenVisitScope(
+          activeBranch: visible ? branch : -1,
+          shellVisible: true,
+          child: AnimatedRupiah(
+            motionKey: motionKey,
+            branch: branch,
+            value: value,
+            style: const TextStyle(fontSize: 16),
+          ),
         ),
       ),
     ),
@@ -30,25 +38,33 @@ Widget rupiahHarness({
 }
 
 Widget savingsHarness({
-  required String visitKey,
+  required ValueMotionSession session,
+  required String motionKey,
   required int saved,
   required int target,
+  int branch = 4,
+  bool visible = true,
   bool reduceMotion = false,
 }) {
-  return Directionality(
-    textDirection: TextDirection.ltr,
-    child: MediaQuery(
-      data: MediaQueryData(disableAnimations: reduceMotion),
-      child: ScreenVisitScope(
-        visitKey: visitKey,
-        child: AnimatedSavingsProgress(
-          savedAmount: saved,
-          targetAmount: target,
-          builder: (context, currentSaved, currentTarget) => Column(
-            children: [
-              Text('SAVED:$currentSaved'),
-              Text('TARGET:$currentTarget'),
-            ],
+  return MediaQuery(
+    data: MediaQueryData(disableAnimations: reduceMotion),
+    child: MaterialApp(
+      home: ValueMotionSessionScope(
+        session: session,
+        child: ScreenVisitScope(
+          activeBranch: visible ? branch : -1,
+          shellVisible: true,
+          child: AnimatedSavingsProgress(
+            motionKey: motionKey,
+            branch: branch,
+            savedAmount: saved,
+            targetAmount: target,
+            builder: (context, currentSaved, currentTarget) => Column(
+              children: [
+                Text('SAVED:$currentSaved'),
+                Text('TARGET:$currentTarget'),
+              ],
+            ),
           ),
         ),
       ),
@@ -58,46 +74,137 @@ Widget savingsHarness({
 
 void main() {
   group('AnimatedRupiah', () {
-    testWidgets('mulai dari Rp0, 800 ms, akhir persis data; kunjungan ulang mengulang dari 0',
-        (tester) async {
-      await tester.pumpWidget(rupiahHarness(visitKey: 'beranda-1', value: 500000));
+    testWidgets('hitung dari 0 sekali per sesi, 600 ms, akhir persis data', (
+      tester,
+    ) async {
+      final session = ValueMotionSession();
+      await tester.pumpWidget(
+        rupiahHarness(
+          session: session,
+          motionKey: 'beranda:saldo',
+          value: 500000,
+        ),
+      );
 
       expect(find.text('Rp0'), findsOneWidget);
-      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('Rp0'), findsNothing);
       expect(find.text('Rp500.000'), findsNothing);
 
-      await settle(tester);
+      await tester.pump(const Duration(milliseconds: 350));
       expect(find.text('Rp500.000'), findsOneWidget);
 
-      // Kunci kunjungan sama -> tidak mengulang.
-      await tester.pumpWidget(rupiahHarness(visitKey: 'beranda-1', value: 500000));
+      // Kembali ke menu yang sudah dibuka -> angka diam, tidak dari 0.
+      await tester.pumpWidget(
+        rupiahHarness(
+          session: session,
+          motionKey: 'beranda:saldo',
+          value: 500000,
+          visible: false,
+        ),
+      );
+      await tester.pumpWidget(
+        rupiahHarness(
+          session: session,
+          motionKey: 'beranda:saldo',
+          value: 500000,
+          visible: true,
+        ),
+      );
       expect(find.text('Rp500.000'), findsOneWidget);
+      expect(find.text('Rp0'), findsNothing);
 
-      // Pindah menu lalu kembali -> mulai lagi dari Rp0.
-      await tester.pumpWidget(rupiahHarness(visitKey: 'nabung', value: 500000));
-      await tester.pumpWidget(rupiahHarness(visitKey: 'beranda-2', value: 500000));
+      // Sesi baru (ganti akun) -> hitung dari 0 lagi.
+      await tester.pumpWidget(
+        rupiahHarness(
+          session: ValueMotionSession(),
+          motionKey: 'beranda:saldo',
+          value: 500000,
+        ),
+      );
       expect(find.text('Rp0'), findsOneWidget);
       await settle(tester);
       expect(find.text('Rp500.000'), findsOneWidget);
     });
 
-    testWidgets('nominal berubah saat layar terbuka bergerak dari nilai lama ke nilai baru',
-        (tester) async {
-      await tester.pumpWidget(rupiahHarness(visitKey: 'beranda', value: 500000));
-      await settle(tester);
-      expect(find.text('Rp500.000'), findsOneWidget);
+    testWidgets(
+      'nominal berubah saat layar terbuka bergerak dari nilai terakhir',
+      (tester) async {
+        final session = ValueMotionSession();
+        await tester.pumpWidget(
+          rupiahHarness(
+            session: session,
+            motionKey: 'beranda:saldo',
+            value: 500000,
+          ),
+        );
+        await settle(tester);
+        expect(find.text('Rp500.000'), findsOneWidget);
 
-      await tester.pumpWidget(rupiahHarness(visitKey: 'beranda', value: 800000));
-      expect(find.text('Rp0'), findsNothing);
-      expect(find.text('Rp800.000'), findsNothing);
-      await settle(tester);
-      expect(find.text('Rp800.000'), findsOneWidget);
-    });
+        await tester.pumpWidget(
+          rupiahHarness(
+            session: session,
+            motionKey: 'beranda:saldo',
+            value: 800000,
+          ),
+        );
+        expect(find.text('Rp0'), findsNothing);
+        expect(find.text('Rp500.000'), findsOneWidget);
+        expect(find.text('Rp800.000'), findsNothing);
+        await settle(tester);
+        expect(find.text('Rp800.000'), findsOneWidget);
+      },
+    );
 
-    testWidgets('reduce motion langsung menampilkan nilai akhir', (tester) async {
+    testWidgets(
+      'nominal berubah saat tersembunyi baru bergerak saat terlihat',
+      (tester) async {
+        final session = ValueMotionSession();
+        await tester.pumpWidget(
+          rupiahHarness(
+            session: session,
+            motionKey: 'beranda:saldo',
+            value: 500000,
+          ),
+        );
+        await settle(tester);
+
+        await tester.pumpWidget(
+          rupiahHarness(
+            session: session,
+            motionKey: 'beranda:saldo',
+            value: 800000,
+            visible: false,
+          ),
+        );
+        expect(find.text('Rp500.000'), findsOneWidget);
+        expect(find.text('Rp800.000'), findsNothing);
+
+        await tester.pumpWidget(
+          rupiahHarness(
+            session: session,
+            motionKey: 'beranda:saldo',
+            value: 800000,
+            visible: true,
+          ),
+        );
+        expect(find.text('Rp500.000'), findsOneWidget);
+        expect(find.text('Rp800.000'), findsNothing);
+        await settle(tester);
+        expect(find.text('Rp800.000'), findsOneWidget);
+      },
+    );
+
+    testWidgets('reduce motion langsung menampilkan nilai akhir', (
+      tester,
+    ) async {
       await tester.pumpWidget(
-        rupiahHarness(visitKey: 'beranda', value: 500000, reduceMotion: true),
+        rupiahHarness(
+          session: ValueMotionSession(),
+          motionKey: 'beranda:saldo',
+          value: 500000,
+          reduceMotion: true,
+        ),
       );
       expect(find.text('Rp500.000'), findsOneWidget);
       expect(find.text('Rp0'), findsNothing);
@@ -105,10 +212,17 @@ void main() {
   });
 
   group('AnimatedSavingsProgress', () {
-    testWidgets('target diam, terkumpul naik 0 -> data tiap kali layar dibuka',
-        (tester) async {
+    testWidgets('target diam, terkumpul 0 -> data sekali per sesi', (
+      tester,
+    ) async {
+      final session = ValueMotionSession();
       await tester.pumpWidget(
-        savingsHarness(visitKey: 'detail-1', saved: 400000, target: 1000000),
+        savingsHarness(
+          session: session,
+          motionKey: 'target-detail:t1',
+          saved: 400000,
+          target: 1000000,
+        ),
       );
 
       expect(find.text('SAVED:0'), findsOneWidget);
@@ -119,12 +233,25 @@ void main() {
       expect(find.text('TARGET:1000000'), findsOneWidget);
 
       await tester.pumpWidget(
-        savingsHarness(visitKey: 'detail-2', saved: 400000, target: 1000000),
+        savingsHarness(
+          session: session,
+          motionKey: 'target-detail:t1',
+          saved: 400000,
+          target: 1000000,
+          visible: false,
+        ),
       );
-      expect(find.text('SAVED:0'), findsOneWidget);
-      expect(find.text('TARGET:1000000'), findsOneWidget);
-      await settle(tester);
+      await tester.pumpWidget(
+        savingsHarness(
+          session: session,
+          motionKey: 'target-detail:t1',
+          saved: 400000,
+          target: 1000000,
+          visible: true,
+        ),
+      );
       expect(find.text('SAVED:400000'), findsOneWidget);
+      expect(find.text('SAVED:0'), findsNothing);
     });
   });
 
@@ -203,58 +330,90 @@ void main() {
       await settle(tester);
     }
 
-    testWidgets('pindah tab Nabung -> Beranda mengulang angka dari Rp0',
-        (tester) async {
+    testWidgets('pindah tab Nabung -> Beranda angka diam (tanpa replay)', (
+      tester,
+    ) async {
       await pumpApp(tester);
-      expect(find.text('Rp200.000'), findsWidgets);
-      expect(find.text('Rp500.000'), findsWidgets);
-      expect(find.text('Rp100.000'), findsWidgets);
 
       await tester.tap(find.text('Nabung'));
       await tester.pump();
       expect(find.text('Rp0'), findsWidgets);
       await settle(tester);
-      expect(find.text('Rp100.000'), findsWidgets);
       expect(find.textContaining('Rp400.000 dari'), findsWidgets);
       expect(find.text('40%'), findsWidgets);
 
       await tester.tap(find.text('Beranda'));
       await tester.pump();
-      expect(find.text('Rp0'), findsWidgets);
-      expect(find.text('Rp500.000'), findsNothing);
-
-      await settle(tester);
-      expect(find.text('Rp200.000'), findsWidgets);
+      expect(find.text('Rp0'), findsNothing);
       expect(find.text('Rp500.000'), findsWidgets);
+      expect(find.text('Rp200.000'), findsWidgets);
       expect(find.text('Rp100.000'), findsWidgets);
     });
 
-    testWidgets('kembali dari halaman detail target mengulang progres dari 0',
-        (tester) async {
+    testWidgets(
+      'masuk & kembali dari detail target: progres hanya sekali dari 0',
+      (tester) async {
+        await pumpApp(tester);
+
+        await tester.tap(find.text('Nabung'));
+        await settle(tester);
+        expect(find.textContaining('Rp400.000 dari'), findsWidgets);
+        expect(find.text('40%'), findsWidgets);
+
+        await tester.tap(find.text('Liburan').first);
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(find.text('Rp400.000'), findsNothing);
+        await settle(tester);
+        expect(find.text('Rp400.000'), findsWidgets);
+        expect(find.textContaining('40%'), findsWidgets);
+
+        await tester.binding.handlePopRoute();
+        await tester.pump(const Duration(milliseconds: 16));
+        // Kartu di Nabung tidak mengulang dari 0 saat kembali.
+        expect(find.textContaining('Rp0 dari'), findsNothing);
+        expect(find.textContaining('Rp400.000 dari'), findsWidgets);
+        expect(find.text('40%'), findsWidgets);
+      },
+    );
+
+    testWidgets('nominal berubah saat Beranda tertutup: bergerak dari nilai '
+        'terakhir ke nilai baru saat Beranda terlihat', (tester) async {
       await pumpApp(tester);
+      expect(find.text('Tabungan'), findsOneWidget);
 
       await tester.tap(find.text('Nabung'));
       await settle(tester);
-      expect(find.textContaining('Rp400.000 dari'), findsWidgets);
-      expect(find.text('40%'), findsWidgets);
-
       await tester.tap(find.text('Liburan').first);
-      await tester.pump(const Duration(milliseconds: 16));
-      expect(find.text('Rp400.000'), findsNothing);
-      await tester.pump(const Duration(milliseconds: 160));
-      expect(find.text('Rp400.000'), findsNothing);
-      await settle(tester);
-      expect(find.text('Rp400.000'), findsWidgets);
-      expect(find.textContaining('40%'), findsWidgets);
+      await settleRoute(tester);
 
-      await tester.binding.handlePopRoute();
-      await tester.pump(const Duration(milliseconds: 16));
-      expect(find.textContaining('Rp400.000 dari'), findsNothing);
-      await tester.pump(const Duration(milliseconds: 160));
-      expect(find.textContaining('Rp400.000 dari'), findsNothing);
+      txApi.totalSavings = 150000;
+      await tester.tap(find.text('Setor'));
       await settle(tester);
-      expect(find.textContaining('Rp400.000 dari'), findsWidgets);
-      expect(find.text('40%'), findsWidgets);
+      await tester.enterText(find.byType(TextFormField).first, '50000');
+      await tester.tap(find.text('Simpan setoran'));
+      await settleRoute(tester);
+      await tester.binding.handlePopRoute();
+      await settle(tester);
+
+      expect(
+        ValueMotionSessionScope.of(
+          tester.element(find.text('Tabungan', skipOffstage: false)),
+        ).lastSeen('beranda:tabungan'),
+        100000,
+      );
+      await tester.tap(find.text('Beranda'));
+      await tester.pump();
+      expect(
+        ValueMotionSessionScope.of(
+          tester.element(find.text('Tabungan')),
+        ).lastSeen('beranda:tabungan'),
+        150000,
+      );
+      expect(find.text('Rp0'), findsNothing);
+      expect(find.text('Rp100.000'), findsWidgets);
+      expect(find.text('Rp150.000'), findsNothing);
+      await settle(tester);
+      expect(find.text('Rp150.000'), findsWidgets);
     });
   });
 }

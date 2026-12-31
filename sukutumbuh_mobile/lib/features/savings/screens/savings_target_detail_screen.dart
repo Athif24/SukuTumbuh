@@ -486,6 +486,7 @@ class _TargetSummaryCard extends StatelessWidget {
     return AppCard(
       color: AppColors.goldLight,
       child: AnimatedSavingsProgress(
+        motionKey: 'target-detail:${target.id}',
         savedAmount: target.savedAmount,
         targetAmount: target.targetAmount,
         builder: (context, savedAmount, targetAmount) {

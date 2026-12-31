@@ -18,12 +18,17 @@ class HardShadow extends StatefulWidget {
     this.borderRadius = const BorderRadius.all(
       Radius.circular(AppDecorations.radius),
     ),
+    this.interactive,
   });
 
   final Widget child;
   final Color color;
   final Offset offset;
   final BorderRadius borderRadius;
+
+  /// Null = deteksi otomatis dari child; true/false = paksa aktif/diam.
+  /// Dipakai bila child membungkus InkWell di dalam widget kustom (kartu).
+  final bool? interactive;
 
   @override
   State<HardShadow> createState() => _HardShadowState();
@@ -53,7 +58,8 @@ class _HardShadowState extends State<HardShadow>
   }
 
   bool get _canPress =>
-      _interactiveEnabled(widget.child) && !AppMotion.reduceMotion(context);
+      (widget.interactive ?? _interactiveEnabled(widget.child)) &&
+      !AppMotion.reduceMotion(context);
 
   void _onPointerDown(PointerDownEvent event) {
     if (!_canPress) return;

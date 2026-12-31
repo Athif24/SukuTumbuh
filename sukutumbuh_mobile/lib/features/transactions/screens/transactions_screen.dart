@@ -294,13 +294,16 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
           );
         }
         final tx = state.items[index];
-        return AppCard(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-          child: TransactionTile(
-            transaction: tx,
-            onTap: () => _onItemTap(tx),
-            queueStatus: queued[tx.id]?.status,
-            failureReason: queued[tx.id]?.failureReason,
+        return HardShadow(
+          interactive: true,
+          child: AppCard(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+            child: TransactionTile(
+              transaction: tx,
+              onTap: () => _onItemTap(tx),
+              queueStatus: queued[tx.id]?.status,
+              failureReason: queued[tx.id]?.failureReason,
+            ),
           ),
         );
       },

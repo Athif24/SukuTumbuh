@@ -180,52 +180,46 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ],
         ),
         const SizedBox(height: 12),
-        InkWell(
-          onTap: () => StatefulNavigationShell.of(context).goBranch(4),
-          borderRadius: BorderRadius.circular(AppDecorations.radius),
-          child: AppCard(
-            color: AppColors.goldLight,
-            child: Row(
-              children: [
-                const Expanded(
-                  child: Text(
-                    'Tabungan',
-                    style: TextStyle(
-                      color: AppColors.border,
-                      fontFamily: 'PressStart2P',
-                      fontSize: 10,
-                      height: 1.6,
-                    ),
+        AppCard(
+          color: AppColors.goldLight,
+          child: Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Tabungan',
+                  style: TextStyle(
+                    color: AppColors.border,
+                    fontFamily: 'PressStart2P',
+                    fontSize: 10,
+                    height: 1.6,
                   ),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: AnimatedRupiah(
-                    value: summaryState.value?.totalSavings,
-                    textAlign: TextAlign.right,
-                    style: const TextStyle(
-                      color: AppColors.primary,
-                      fontFamily: 'PressStart2P',
-                      fontSize: 12,
-                      height: 1.5,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: AnimatedRupiah(
+                  motionKey: 'beranda:tabungan',
+                  branch: 0,
+                  value: summaryState.value?.totalSavings,
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(
+                    color: AppColors.primary,
+                    fontFamily: 'PressStart2P',
+                    fontSize: 12,
+                    height: 1.5,
                   ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 12),
-        InkWell(
-          onTap: () => StatefulNavigationShell.of(context).goBranch(3),
-          borderRadius: BorderRadius.circular(AppDecorations.radius),
-          child: AppCard(
-            child: (averages?.hasCache ?? false) && averages?.data != null
-                ? _AveragesContent(data: averages!.data!)
-                : const _AveragesUnavailable(),
-          ),
+        AppCard(
+          child: (averages?.hasCache ?? false) && averages?.data != null
+              ? _AveragesContent(data: averages!.data!)
+              : const _AveragesUnavailable(),
         ),
         const SizedBox(height: 12),
         Row(
@@ -642,6 +636,8 @@ class _SummaryCard extends StatelessWidget {
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
             child: AnimatedRupiah(
+              motionKey: 'beranda:$label',
+              branch: 0,
               value: amount,
               maxLines: 1,
               style: TextStyle(
