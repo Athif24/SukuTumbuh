@@ -7,6 +7,7 @@ import 'package:sukutumbuh_mobile/features/transactions/models/transaction.dart'
 import 'package:sukutumbuh_mobile/features/transactions/providers/transactions_providers.dart';
 import 'package:sukutumbuh_mobile/shared/widgets/app_button.dart';
 import 'package:sukutumbuh_mobile/shared/widgets/app_text_field.dart';
+import 'package:sukutumbuh_mobile/shared/widgets/skeleton_shimmer.dart';
 
 import 'fakes.dart';
 import 'widget_test.dart';
@@ -75,7 +76,9 @@ void main() {
       await pumpSettled(tester);
       await openTab(tester, 'Riwayat');
 
-      expect(find.text('Memuat riwayat...'), findsOneWidget);
+      // Lama: expect(find.text('Memuat riwayat...'), findsOneWidget);
+      // Baru: teks loading dihapus; status loading ditandai 3 kartu skeleton.
+      expect(find.byType(SkeletonShimmer), findsNWidgets(3));
       await openTab(tester, 'Masuk');
 
       expect(find.text('Item 24'), findsWidgets);
@@ -161,7 +164,9 @@ void main() {
       await pumpSettled(tester);
       await openTab(tester, 'Riwayat');
 
-      expect(find.text('Memuat riwayat...'), findsOneWidget);
+      // Lama: expect(find.text('Memuat riwayat...'), findsOneWidget);
+      // Baru: teks loading dihapus; status loading ditandai 3 kartu skeleton.
+      expect(find.byType(SkeletonShimmer), findsNWidgets(3));
       await auth.signInAs('uid-2', name: 'Budi');
       await pumpSettled(tester);
 

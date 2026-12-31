@@ -191,6 +191,7 @@ class FakeProfileApi implements ProfileApi {
   String? getMeErrorCode;
   String? patchNameErrorCode;
   String? deleteMeErrorCode;
+  Completer<void>? getMeGate;
   Completer<void>? patchNameGate;
 
   Profile _profileFor(FakeAuthUser user) =>
@@ -205,6 +206,7 @@ class FakeProfileApi implements ProfileApi {
   @override
   Future<Profile> getMe() async {
     calls.add('GET /me');
+    if (getMeGate != null) await getMeGate!.future;
     if (getMeErrorCode != null) {
       throw BackendFailure(int.tryParse(getMeErrorCode!));
     }

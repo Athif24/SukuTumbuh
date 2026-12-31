@@ -2,11 +2,48 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/theme/app_colors.dart';
+import '../../../shared/motion/app_motion.dart';
 
-class MainShellScreen extends StatelessWidget {
+class MainShellScreen extends StatefulWidget {
   const MainShellScreen({super.key, required this.navigationShell});
 
   final StatefulNavigationShell navigationShell;
+
+  @override
+  State<MainShellScreen> createState() => _MainShellScreenState();
+}
+
+class _MainShellScreenState extends State<MainShellScreen>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _fade = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 200),
+  );
+  String? _lastTabKey;
+
+  @override
+  void initState() {
+    super.initState();
+    _fade.value = 1;
+  }
+
+  @override
+  void dispose() {
+    _fade.dispose();
+    super.dispose();
+  }
+
+  void _syncFade(String tabKey, bool reduceMotion) {
+    if (_lastTabKey == tabKey) return;
+    final firstBuild = _lastTabKey == null;
+    _lastTabKey = tabKey;
+    if (firstBuild || reduceMotion) {
+      _fade.stop();
+      _fade.value = 1;
+      return;
+    }
+    _fade.forward(from: 0);
+  }
 
   void _onTap(BuildContext context, int index) {
     if (index == 0) {
@@ -14,14 +51,15 @@ class MainShellScreen extends StatelessWidget {
       context.go('/');
       return;
     }
-    navigationShell.goBranch(
+    widget.navigationShell.goBranch(
       index,
-      initialLocation: index == navigationShell.currentIndex,
+      initialLocation: index == widget.navigationShell.currentIndex,
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final navigationShell = widget.navigationShell;
     const items = <_NavItem>[
       _NavItem(icon: Icons.home_outlined, activeIcon: Icons.home, label: 'Beranda'),
       _NavItem(icon: Icons.receipt_long_outlined, activeIcon: Icons.receipt_long, label: 'Riwayat'),
@@ -34,14 +72,26 @@ class MainShellScreen extends StatelessWidget {
     final onProfile = location == '/profile';
     final current = navigationShell.currentIndex;
     final atBeranda = current == 0 && !onProfile;
+    // isCurrent di level shell berubah saat rute bertingkat (mis. detail target)
+    // di-push/di-pop di navigator root, sehingga cabang yang tertutup tidak
+    // menggerakkan angka sampai tampil kembali.
+    final shellVisible = ModalRoute.isCurrentOf(context) ?? false;
+    final tabKey = onProfile ? 'profile' : 'branch:$current';
+    final reduceMotion = AppMotion.reduceMotion(context);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _syncFade(tabKey, reduceMotion);
+    });
 
-    return PopScope(
+    return ScreenVisitScope(
+      activeBranch: current,
+      shellVisible: shellVisible,
+      child: PopScope(
       canPop: atBeranda,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && !atBeranda) context.go('/');
       },
       child: Scaffold(
-        body: navigationShell,
+        body: FadeTransition(opacity: _fade, child: navigationShell),
         bottomNavigationBar: Container(
           decoration: const BoxDecoration(
             color: AppColors.surface,
@@ -103,6 +153,7 @@ class MainShellScreen extends StatelessWidget {
             ),
           ),
         ),
+      ),
       ),
     );
   }

@@ -1,6 +1,7 @@
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'gentle_page.dart';
 import '../../features/auth/providers/auth_providers.dart';
 import '../../features/auth/screens/forgot_password_screen.dart';
 import '../../features/auth/screens/login_screen.dart';
@@ -53,15 +54,17 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     routes: [
       GoRoute(
         path: '/login',
-        builder: (context, state) => const LoginScreen(),
+        pageBuilder: gentlePageBuilder((context, state) => const LoginScreen()),
       ),
       GoRoute(
         path: '/register',
-        builder: (context, state) => const RegisterScreen(),
+        pageBuilder:
+            gentlePageBuilder((context, state) => const RegisterScreen()),
       ),
       GoRoute(
         path: '/forgot-password',
-        builder: (context, state) => const ForgotPasswordScreen(),
+        pageBuilder:
+            gentlePageBuilder((context, state) => const ForgotPasswordScreen()),
       ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) =>
@@ -71,11 +74,14 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/',
-                builder: (context, state) => const HomeScreen(),
+                pageBuilder:
+                    gentlePageBuilder((context, state) => const HomeScreen()),
                 routes: [
                   GoRoute(
                     path: 'profile',
-                    builder: (context, state) => const ProfileScreen(),
+                    pageBuilder: gentlePageBuilder(
+                      (context, state) => const ProfileScreen(),
+                    ),
                   ),
                 ],
               ),
@@ -85,7 +91,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/riwayat',
-                builder: (context, state) => const TransactionsScreen(),
+                pageBuilder: gentlePageBuilder(
+                  (context, state) => const TransactionsScreen(),
+                ),
               ),
             ],
           ),
@@ -93,7 +101,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/catat',
-                builder: (context, state) => const TransactionFormScreen(),
+                pageBuilder: gentlePageBuilder(
+                  (context, state) => const TransactionFormScreen(),
+                ),
               ),
             ],
           ),
@@ -101,7 +111,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/statistik',
-                builder: (context, state) => const StatisticsScreen(),
+                pageBuilder: gentlePageBuilder(
+                  (context, state) => const StatisticsScreen(),
+                ),
               ),
             ],
           ),
@@ -109,7 +121,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/nabung',
-                builder: (context, state) => const SavingsScreen(),
+                pageBuilder: gentlePageBuilder(
+                  (context, state) => const SavingsScreen(),
+                ),
               ),
             ],
           ),
@@ -117,36 +131,44 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/profile/password',
-        builder: (context, state) => const ChangePasswordScreen(),
+        pageBuilder: gentlePageBuilder(
+          (context, state) => const ChangePasswordScreen(),
+        ),
       ),
       GoRoute(
         path: '/transactions/edit',
-        builder: (context, state) {
+        pageBuilder: gentlePageBuilder((context, state) {
           final tx = state.extra as TransactionItem?;
           return TransactionFormScreen(initialTransaction: tx);
-        },
+        }),
       ),
       GoRoute(
         path: '/savings/targets/new',
-        builder: (context, state) => const SavingsTargetFormScreen(),
+        pageBuilder: gentlePageBuilder(
+          (context, state) => const SavingsTargetFormScreen(),
+        ),
       ),
       GoRoute(
         path: '/savings/targets/edit',
-        builder: (context, state) {
+        pageBuilder: gentlePageBuilder((context, state) {
           final target = state.extra as SavingsTargetView?;
           return SavingsTargetFormScreen(initialTarget: target);
-        },
+        }),
       ),
       GoRoute(
         path: '/savings/targets/detail',
-        builder: (context, state) => SavingsTargetDetailScreen(
-          targetId: state.extra as String,
+        pageBuilder: gentlePageBuilder(
+          (context, state) => SavingsTargetDetailScreen(
+            targetId: state.extra as String,
+          ),
         ),
       ),
       GoRoute(
         path: '/savings/entries/new',
-        builder: (context, state) => SavingsEntryFormScreen(
-          args: state.extra as SavingsEntryFormArgs,
+        pageBuilder: gentlePageBuilder(
+          (context, state) => SavingsEntryFormScreen(
+            args: state.extra as SavingsEntryFormArgs,
+          ),
         ),
       ),
     ],

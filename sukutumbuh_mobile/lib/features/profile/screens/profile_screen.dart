@@ -9,6 +9,8 @@ import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_text_field.dart';
 import '../../../shared/widgets/app_top_bar.dart';
 import '../../../shared/widgets/hard_shadow.dart';
+import '../../../shared/widgets/skeleton_shimmer.dart';
+import '../../../shared/widgets/top_loading_bar.dart';
 import '../../reminders/models/reminder_settings.dart';
 import '../../reminders/providers/reminder_providers.dart';
 import '../../auth/data/auth_error_messages.dart';
@@ -266,6 +268,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   @override
   Widget build(BuildContext context) {
     final profileState = ref.watch(profileControllerProvider);
+    final offlineStatus = ref.watch(offlineStatusProvider);
+    final profileFirstLoad =
+        ref.read(profileControllerProvider.notifier).isFirstLoadPending &&
+            !profileState.hasError &&
+            !offlineStatus.isOffline;
     final profile = profileState.value;
     final currentUser = ref.watch(authStateChangesProvider).value;
     final email = profile?.email ?? currentUser?.email;
@@ -276,7 +283,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
     return Scaffold(
       backgroundColor: AppColors.background,
-      body: SafeArea(
+      body: TopLoadingBar(
+        active: profileState.isLoading,
+        child: SafeArea(
         child: Column(
           children: [
             const AppTopBar(title: 'Profil'),
@@ -306,11 +315,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                 children: [
-                  if (profileState.isLoading && profile == null)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 24),
-                      child: Center(child: CircularProgressIndicator()),
-                    )
+                  if (profileFirstLoad)
+                    const _ProfileSkeletonCard()
                   else if (profileState.hasError && profile == null)
                     const SizedBox.shrink()
                   else
@@ -378,6 +384,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     ),
                   const SizedBox(height: 16),
                   _DailyReminderSection(
+                    isSkeleton: profileFirstLoad,
                     state: reminderState,
                     onToggleExpense: (enabled) => ref
                         .read(reminderControllerProvider.notifier)
@@ -397,6 +404,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   ),
                   const SizedBox(height: 12),
                   _AppUpdateSection(
+                    isSkeleton: profileFirstLoad,
                     onCheck: _checkForUpdate,
                   ),
                   const SizedBox(height: 12),
@@ -455,15 +463,66 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             ),
           ],
         ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ProfileSkeletonCard extends StatelessWidget {
+  const _ProfileSkeletonCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return SkeletonShimmer(
+      builder: (context, progress) => AppCard(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final identity = Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SkeletonShimmer.bar(progress, height: 16, width: 140),
+                const SizedBox(height: 8),
+                SkeletonShimmer.bar(progress, height: 12, width: 110),
+              ],
+            );
+            final action =
+                SkeletonShimmer.bar(progress, height: 48, width: 100);
+            if (constraints.maxWidth < 260 ||
+                MediaQuery.textScalerOf(context).scale(1) > 1.15) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  identity,
+                  const SizedBox(height: 12),
+                  action,
+                ],
+              );
+            }
+            return Row(
+              children: [
+                Expanded(child: identity),
+                const SizedBox(width: 12),
+                action,
+              ],
+            );
+          },
+        ),
       ),
     );
   }
 }
 
 class _AppUpdateSection extends ConsumerWidget {
-  const _AppUpdateSection({required this.onCheck});
+  const _AppUpdateSection({
+    required this.onCheck,
+    this.isSkeleton = false,
+  });
 
   final VoidCallback onCheck;
+  final bool isSkeleton;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -487,7 +546,26 @@ class _AppUpdateSection extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 8),
-        AppCard(
+        if (isSkeleton)
+          SkeletonShimmer(
+            builder: (context, progress) => AppCard(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SkeletonShimmer.bar(progress, height: 14, width: 90),
+                  ),
+                  const SizedBox(width: 12),
+                  SizedBox(
+                    width: 160,
+                    child: SkeletonShimmer.bar(progress, height: 40),
+                  ),
+                ],
+              ),
+            ),
+          )
+        else
+          AppCard(
           padding: const EdgeInsets.all(12),
           child: Row(
             children: [
@@ -519,6 +597,7 @@ class _AppUpdateSection extends ConsumerWidget {
 
 class _DailyReminderSection extends StatelessWidget {
   const _DailyReminderSection({
+    this.isSkeleton = false,
     required this.state,
     required this.onToggleExpense,
     required this.onToggleIncome,
@@ -527,6 +606,7 @@ class _DailyReminderSection extends StatelessWidget {
     required this.onRequestPermission,
   });
 
+  final bool isSkeleton;
   final ReminderUiState state;
   final ValueChanged<bool> onToggleExpense;
   final ValueChanged<bool> onToggleIncome;
@@ -567,6 +647,29 @@ class _DailyReminderSection extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 8),
+        if (isSkeleton)
+          SkeletonShimmer(
+            builder: (context, progress) => AppCard(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SkeletonShimmer.bar(progress, height: 14, width: 180),
+                  const SizedBox(height: 8),
+                  SkeletonShimmer.bar(progress, height: 13, width: 30),
+                  const SizedBox(height: 6),
+                  SkeletonShimmer.bar(progress, height: 36),
+                  const SizedBox(height: 12),
+                  SkeletonShimmer.bar(progress, height: 14, width: 160),
+                  const SizedBox(height: 8),
+                  SkeletonShimmer.bar(progress, height: 13, width: 30),
+                  const SizedBox(height: 6),
+                  SkeletonShimmer.bar(progress, height: 36),
+                ],
+              ),
+            ),
+          )
+        else
         AppCard(
           padding: const EdgeInsets.all(12),
           child: Column(

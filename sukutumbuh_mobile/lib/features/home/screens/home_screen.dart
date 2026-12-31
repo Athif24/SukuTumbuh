@@ -7,9 +7,12 @@ import 'package:go_router/go_router.dart';
 import '../../../core/offline/offline_providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/currency_formatter.dart';
+import '../../../shared/widgets/animated_value.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_top_bar.dart';
 import '../../../shared/widgets/hard_shadow.dart';
+import '../../../shared/widgets/skeleton_shimmer.dart';
+import '../../../shared/widgets/top_loading_bar.dart';
 import '../../reminders/providers/reminder_providers.dart';
 import '../../auth/providers/auth_providers.dart';
 import '../../auth/screens/login_screen.dart';
@@ -124,8 +127,31 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final profileState = ref.watch(profileControllerProvider);
     final summaryState = ref.watch(transactionSummaryControllerProvider);
     final recentState = ref.watch(recentTransactionsControllerProvider);
+    final averagesAsync = ref.watch(homeAveragesProvider);
     final averages = _resolveAverages(ref);
     final offlineStatus = ref.watch(offlineStatusProvider);
+
+    // Skeleton halaman Beranda menyala bersamaan saat pemuatan pertama,
+    // lalu seluruh kartu berganti ke data bersamaan. Bagian yang error/offline
+    // langsung memakai tampilan lama dan tidak menahan bagian lain.
+    final settledOffline = offlineStatus.isOffline;
+    final summaryPending =
+        ref.read(transactionSummaryControllerProvider.notifier).isFirstLoadPending &&
+            !summaryState.hasError &&
+            !settledOffline;
+    final recentPending =
+        ref.read(recentTransactionsControllerProvider.notifier).isFirstLoadPending &&
+            !recentState.hasError &&
+            !settledOffline;
+    // Hitung ulang homeAveragesProvider (mis. setelah setoran) bukan pemuatan
+    // pertama, sehingga kartu rata-rata tidak boleh berkedip jadi skeleton.
+    final pageFirstLoad = summaryPending || recentPending;
+    final summarySkeleton =
+        pageFirstLoad && !summaryState.hasError && !settledOffline;
+    final recentSkeleton =
+        pageFirstLoad && !recentState.hasError && !settledOffline;
+    final averagesSkeleton =
+        pageFirstLoad && !averagesAsync.hasError && !settledOffline;
     final queued = ref.watch(offlineQueueLookupProvider);
     final failedCount = failedQueueCount(queued.values.toList());
 
@@ -151,6 +177,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           backgroundColor: AppColors.primary,
           labelColor: Colors.white,
           amountColor: Colors.white,
+          isLoading: summarySkeleton,
         ),
         const SizedBox(height: 12),
         Row(
@@ -163,6 +190,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 labelColor: AppColors.border,
                 amountColor: AppColors.primary,
                 compact: true,
+                isLoading: summarySkeleton,
               ),
             ),
             const SizedBox(width: 12),
@@ -174,15 +202,36 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 labelColor: AppColors.border,
                 amountColor: AppColors.error,
                 compact: true,
+                isLoading: summarySkeleton,
               ),
             ),
           ],
         ),
         const SizedBox(height: 12),
-        InkWell(
-          onTap: () => StatefulNavigationShell.of(context).goBranch(4),
-          borderRadius: BorderRadius.circular(AppDecorations.radius),
-          child: AppCard(
+        if (summarySkeleton)
+          SkeletonShimmer(
+            builder: (context, progress) => AppCard(
+              color: AppColors.goldLight,
+              child: Row(
+                children: [
+                  SkeletonShimmer.goldBar(progress, height: 10, width: 70),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: SkeletonShimmer.goldBar(
+                        progress,
+                        height: 12,
+                        width: 100,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          )
+        else
+          AppCard(
             color: AppColors.goldLight,
             child: Row(
               children: [
@@ -199,10 +248,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: Text(
-                    summaryState.value == null
-                        ? '—'
-                        : formatRupiah(summaryState.value!.totalSavings),
+                  child: AnimatedRupiah(
+                    motionKey: 'beranda:tabungan',
+                    branch: 0,
+                    value: summaryState.value?.totalSavings,
                     textAlign: TextAlign.right,
                     style: const TextStyle(
                       color: AppColors.primary,
@@ -217,17 +266,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ],
             ),
           ),
-        ),
         const SizedBox(height: 12),
-        InkWell(
-          onTap: () => StatefulNavigationShell.of(context).goBranch(3),
-          borderRadius: BorderRadius.circular(AppDecorations.radius),
-          child: AppCard(
+        if (averagesSkeleton)
+          const _AveragesSkeleton()
+        else
+          AppCard(
             child: (averages?.hasCache ?? false) && averages?.data != null
                 ? _AveragesContent(data: averages!.data!)
                 : const _AveragesUnavailable(),
           ),
-        ),
         const SizedBox(height: 12),
         Row(
           children: [
@@ -291,11 +338,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     ];
 
     final entries = <Widget>[
-      if (recentState.isLoading) ...[
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 24),
-          child: Center(child: CircularProgressIndicator()),
-        ),
+      if (recentSkeleton) ...[
+        SkeletonShimmer.transactionCards(count: 3),
       ] else if (!recentState.hasError &&
           (recentState.value == null || recentState.value!.isEmpty)) ...[
         AppCard(
@@ -342,7 +386,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ],
     ];
 
-    return SafeArea(
+    return TopLoadingBar(
+      active: summaryState.isLoading ||
+          recentState.isLoading ||
+          profileState.isLoading ||
+          averagesAsync.isLoading,
+      child: SafeArea(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -442,6 +491,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ),
         ],
       ),
+      ),
     );
   }
 }
@@ -495,6 +545,61 @@ class _AveragesUnavailable extends StatelessWidget {
           style: TextStyle(color: AppColors.border),
         ),
       ],
+    );
+  }
+}
+
+class _AveragesSkeleton extends StatelessWidget {
+  const _AveragesSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    return SkeletonShimmer(
+      builder: (context, progress) => AppCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: SkeletonShimmer.bar(progress, height: 13, width: 70),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: SkeletonShimmer.bar(progress, height: 13, width: 70),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SkeletonShimmer.bar(progress, height: 13, width: 110),
+                      const SizedBox(height: 4),
+                      SkeletonShimmer.bar(progress, height: 13, width: 110),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SkeletonShimmer.bar(progress, height: 13, width: 110),
+                      const SizedBox(height: 4),
+                      SkeletonShimmer.bar(progress, height: 13, width: 110),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -594,6 +699,7 @@ class _SummaryCard extends StatelessWidget {
     required this.labelColor,
     required this.amountColor,
     this.compact = false,
+    this.isLoading = false,
   });
 
   final String label;
@@ -602,11 +708,37 @@ class _SummaryCard extends StatelessWidget {
   final Color labelColor;
   final Color amountColor;
   final bool compact;
+  final bool isLoading;
 
   @override
   Widget build(BuildContext context) {
-    final amountText = amount == null ? '—' : formatRupiah(amount!);
-    final estimatedChars = amountText.length;
+    if (isLoading) {
+      final onGold = backgroundColor == AppColors.goldLight;
+      Widget skeletonBar(double? progress,
+              {required double height, required double width}) =>
+          onGold
+              ? SkeletonShimmer.goldBar(progress, height: height, width: width)
+              : SkeletonShimmer.bar(progress, height: height, width: width);
+      return SkeletonShimmer(
+        builder: (context, progress) => AppCard(
+          padding: EdgeInsets.all(compact ? 12 : 16),
+          color: backgroundColor,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              skeletonBar(progress, height: 10, width: compact ? 70 : 100),
+              const SizedBox(height: 12),
+              skeletonBar(
+                progress,
+                height: compact ? 12 : 16,
+                width: compact ? 90 : 130,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    final estimatedChars = amount == null ? 1 : formatRupiah(amount!).length;
     final fontSize = compact
         ? (estimatedChars > 14
             ? 10.0
@@ -643,8 +775,10 @@ class _SummaryCard extends StatelessWidget {
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: Text(
-              amountText,
+            child: AnimatedRupiah(
+              motionKey: 'beranda:$label',
+              branch: 0,
+              value: amount,
               maxLines: 1,
               style: TextStyle(
                 color: amountColor,

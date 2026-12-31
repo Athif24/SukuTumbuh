@@ -7,7 +7,10 @@ import '../../../core/utils/currency_formatter.dart';
 import '../../../core/utils/date_formatter.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_top_bar.dart';
+import '../../../shared/widgets/animated_value.dart';
 import '../../../shared/widgets/hard_shadow.dart';
+import '../../../shared/widgets/skeleton_shimmer.dart';
+import '../../../shared/widgets/top_loading_bar.dart';
 import '../../auth/screens/login_screen.dart';
 import '../../transactions/utils/transaction_error_messages.dart';
 import '../models/transaction_statistics.dart';
@@ -52,10 +55,7 @@ class _StatisticsScreenState extends ConsumerState<StatisticsScreen> {
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
         children: [
           if (state.isLoading && !state.hasLoaded) ...[
-            const SizedBox(height: 80),
-            const Center(child: CircularProgressIndicator()),
-            const SizedBox(height: 12),
-            const Center(child: Text('Memuat statistik...')),
+            SkeletonShimmer.statisticCards(),
           ] else if (state.error != null) ...[
             const SizedBox.shrink(),
           ] else if (state.offlineUnavailable || data == null) ...[
@@ -141,7 +141,9 @@ class _StatisticsScreenState extends ConsumerState<StatisticsScreen> {
         ),
       );
 
-    return SafeArea(
+    return TopLoadingBar(
+      active: state.isLoading,
+      child: SafeArea(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -220,6 +222,7 @@ class _StatisticsScreenState extends ConsumerState<StatisticsScreen> {
           ),
           Expanded(child: body),
         ],
+      ),
       ),
     );
   }
@@ -303,8 +306,10 @@ class _AverageCard extends StatelessWidget {
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: Text(
-              formatRupiah(amount),
+            child: AnimatedRupiah(
+              motionKey: 'statistik:$label',
+              branch: 3,
+              value: amount,
               maxLines: 1,
               style: TextStyle(
                 fontFamily: AppFonts.title,
@@ -327,7 +332,6 @@ class _NetCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final prefix = net > 0 ? '+' : '';
     final color = net < 0 ? AppColors.error : AppColors.primary;
     return AppCard(
       padding: const EdgeInsets.all(14),
@@ -344,8 +348,11 @@ class _NetCard extends StatelessWidget {
             child: FittedBox(
               fit: BoxFit.scaleDown,
               alignment: Alignment.centerRight,
-              child: Text(
-                '$prefix${formatRupiah(net)}',
+              child: AnimatedRupiah(
+                motionKey: 'statistik:selisih',
+                branch: 3,
+                value: net,
+                showPositiveSign: true,
                 maxLines: 1,
                 style: TextStyle(
                   fontFamily: AppFonts.title,

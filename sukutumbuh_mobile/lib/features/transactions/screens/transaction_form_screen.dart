@@ -360,32 +360,34 @@ class _ToggleChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fg = selected ? Colors.white : AppColors.border;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(AppDecorations.radius),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-        decoration: BoxDecoration(
-          color: selected ? selectedColor : AppColors.surface,
-          borderRadius: BorderRadius.circular(AppDecorations.radius),
-          border: Border.all(color: AppColors.border, width: 2),
-          boxShadow: selected
-              ? const [
-                  BoxShadow(
-                    color: AppColors.border,
-                    offset: Offset(2, 2),
-                    blurRadius: 0,
-                  )
-                ]
-              : null,
-        ),
-        child: Text(
-          label,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: fg,
-            fontWeight: FontWeight.w700,
-            fontSize: 13,
+    return HardShadow(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppDecorations.radius),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+          decoration: BoxDecoration(
+            color: selected ? selectedColor : AppColors.surface,
+            borderRadius: BorderRadius.circular(AppDecorations.radius),
+            border: Border.all(color: AppColors.border, width: 2),
+            boxShadow: selected
+                ? const [
+                    BoxShadow(
+                      color: AppColors.border,
+                      offset: Offset(2, 2),
+                      blurRadius: 0,
+                    )
+                  ]
+                : null,
+          ),
+          child: Text(
+            label,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: fg,
+              fontWeight: FontWeight.w700,
+              fontSize: 13,
+            ),
           ),
         ),
       ),

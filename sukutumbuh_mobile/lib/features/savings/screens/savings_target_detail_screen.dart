@@ -4,10 +4,12 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/offline/offline_providers.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../shared/widgets/animated_value.dart';
 import '../../../shared/widgets/app_button.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_top_bar.dart';
 import '../../../shared/widgets/hard_shadow.dart';
+import '../../../shared/widgets/skeleton_shimmer.dart';
 import '../../auth/screens/login_screen.dart';
 import '../../transactions/models/queued_transaction.dart';
 import '../models/savings_entry.dart';
@@ -241,11 +243,9 @@ class _SavingsTargetDetailScreenState
             ),
             Expanded(
               child: target == null
-                  ? Center(
-                      child: viewState.hasLoaded || viewState.error != null
-                          ? const Text('Target tidak ditemukan')
-                          : const CircularProgressIndicator(),
-                    )
+                  ? viewState.hasLoaded || viewState.error != null
+                      ? const Center(child: Text('Target tidak ditemukan'))
+                      : const _TargetDetailSkeleton()
                   : LayoutBuilder(
                       builder: (context, constraints) {
                         final header = _buildHeader(
@@ -376,12 +376,7 @@ class _SavingsTargetDetailScreenState
 
   List<Widget> _buildEntries(SavingsEntriesState entriesState) {
     if (entriesState.isLoading && entriesState.items.isEmpty) {
-      return [
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 24),
-          child: Center(child: CircularProgressIndicator()),
-        ),
-      ];
+      return [const _EntriesSkeleton()];
     }
     if (entriesState.error != null && entriesState.items.isEmpty) {
       return [
@@ -426,21 +421,24 @@ class _SavingsTargetDetailScreenState
       ];
     }
     return [
-      AppCard(
-        padding: const EdgeInsets.symmetric(
-          horizontal: 14,
-          vertical: 4,
-        ),
-        child: Column(
-          children: [
-            for (int i = 0; i < entriesState.items.length; i++) ...[
-              if (i > 0) const Divider(height: 1),
-              SavingsEntryTile(
-                entry: entriesState.items[i],
-                onTap: () => _onEntryTap(entriesState.items[i]),
-              ),
+      HardShadow(
+        interactive: true,
+        child: AppCard(
+          padding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 4,
+          ),
+          child: Column(
+            children: [
+              for (int i = 0; i < entriesState.items.length; i++) ...[
+                if (i > 0) const Divider(height: 1),
+                SavingsEntryTile(
+                  entry: entriesState.items[i],
+                  onTap: () => _onEntryTap(entriesState.items[i]),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
       if (entriesState.needsOnlineForMore) ...[
@@ -478,94 +476,217 @@ class _TargetSummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final percent = savingsPercent(target.savedAmount, target.targetAmount);
-    final progress = savingsProgress(target.savedAmount, target.targetAmount);
-    final remaining = savingsRemaining(target.savedAmount, target.targetAmount);
     final badgeColor = target.queueStatus == QueueStatus.failed
         ? AppColors.error
         : AppColors.gold;
 
     return AppCard(
       color: AppColors.goldLight,
+      child: AnimatedSavingsProgress(
+        motionKey: 'target-detail:${target.id}',
+        savedAmount: target.savedAmount,
+        targetAmount: target.targetAmount,
+        builder: (context, savedAmount, targetAmount) {
+          final percent = savingsPercent(savedAmount, targetAmount);
+          final progress = savingsProgress(savedAmount, targetAmount);
+          final remaining = savingsRemaining(savedAmount, targetAmount);
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Terkumpul',
+                style: TextStyle(
+                  color: AppColors.border,
+                  fontFamily: AppFonts.title,
+                  fontSize: 10,
+                  height: 1.6,
+                ),
+              ),
+              const SizedBox(height: 8),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  formatRupiah(savedAmount),
+                  style: const TextStyle(
+                    color: AppColors.primary,
+                    fontFamily: AppFonts.title,
+                    fontSize: 16,
+                    height: 1.5,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'dari ${formatRupiah(targetAmount)}  •  $percent%',
+                style: const TextStyle(
+                  color: AppColors.border,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 12,
+                ),
+              ),
+              const SizedBox(height: 12),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(2),
+                child: Container(
+                  height: 16,
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    border: Border.all(
+                      color: AppColors.border,
+                      width: AppDecorations.borderWidth,
+                    ),
+                  ),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: FractionallySizedBox(
+                      widthFactor: progress,
+                      child: Container(color: AppColors.gold),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                remaining > 0
+                    ? 'Kurang ${formatRupiah(remaining)} lagi'
+                    : 'Target tercapai',
+                style: const TextStyle(
+                  color: AppColors.border,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 12,
+                ),
+              ),
+              if (target.statusBadge != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  target.statusBadge!,
+                  style: TextStyle(
+                    color: badgeColor,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 11,
+                  ),
+                ),
+              ],
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Skeleton halaman Detail Target saat target belum tersedia.
+class _TargetDetailSkeleton extends StatelessWidget {
+  const _TargetDetailSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            'Terkumpul',
-            style: TextStyle(
-              color: AppColors.border,
-              fontFamily: AppFonts.title,
-              fontSize: 10,
-              height: 1.6,
-            ),
-          ),
-          const SizedBox(height: 8),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              formatRupiah(target.savedAmount),
-              style: const TextStyle(
-                color: AppColors.primary,
-                fontFamily: AppFonts.title,
-                fontSize: 16,
-                height: 1.5,
+          SkeletonShimmer(
+            builder: (context, progress) => AppCard(
+              color: AppColors.goldLight,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SkeletonShimmer.goldBar(progress, height: 10, width: 60),
+                  const SizedBox(height: 8),
+                  SkeletonShimmer.goldBar(progress, height: 18, width: 130),
+                  const SizedBox(height: 8),
+                  SkeletonShimmer.goldBar(progress, height: 12, width: 160),
+                  const SizedBox(height: 12),
+                  SkeletonShimmer.goldBar(progress, height: 16),
+                  const SizedBox(height: 10),
+                  SkeletonShimmer.goldBar(progress, height: 12, width: 120),
+                ],
               ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'dari ${formatRupiah(target.targetAmount)}  •  $percent%',
-            style: const TextStyle(
-              color: AppColors.border,
-              fontWeight: FontWeight.w600,
-              fontSize: 12,
             ),
           ),
           const SizedBox(height: 12),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(2),
-            child: Container(
-              height: 16,
-              decoration: BoxDecoration(
-                color: AppColors.surface,
-                border: Border.all(
-                  color: AppColors.border,
-                  width: AppDecorations.borderWidth,
+          Row(
+            children: [
+              Expanded(
+                child: SkeletonShimmer(
+                  builder: (context, progress) => AppCard(
+                    child: Center(
+                      child: SkeletonShimmer.bar(
+                        progress,
+                        height: 16,
+                        width: 70,
+                      ),
+                    ),
+                  ),
                 ),
               ),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: FractionallySizedBox(
-                  widthFactor: progress,
-                  child: Container(color: AppColors.gold),
+              const SizedBox(width: 12),
+              Expanded(
+                child: SkeletonShimmer(
+                  builder: (context, progress) => AppCard(
+                    child: Center(
+                      child: SkeletonShimmer.bar(
+                        progress,
+                        height: 16,
+                        width: 70,
+                      ),
+                    ),
+                  ),
                 ),
               ),
-            ),
+            ],
           ),
-          const SizedBox(height: 10),
-          Text(
-            remaining > 0
-                ? 'Kurang ${formatRupiah(remaining)} lagi'
-                : 'Target tercapai',
-            style: const TextStyle(
-              color: AppColors.border,
-              fontWeight: FontWeight.w600,
-              fontSize: 12,
-            ),
+          const SizedBox(height: 16),
+          SkeletonShimmer(
+            builder: (context, progress) =>
+                SkeletonShimmer.bar(progress, height: 20, width: 80),
           ),
-          if (target.statusBadge != null) ...[
-            const SizedBox(height: 6),
-            Text(
-              target.statusBadge!,
-              style: TextStyle(
-                color: badgeColor,
-                fontWeight: FontWeight.w700,
-                fontSize: 11,
-              ),
-            ),
-          ],
+          const SizedBox(height: 8),
+          const _EntriesSkeleton(),
         ],
+      ),
+    );
+  }
+}
+
+/// Skeleton daftar riwayat setoran/penarikan.
+class _EntriesSkeleton extends StatelessWidget {
+  const _EntriesSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    return SkeletonShimmer(
+      builder: (context, progress) => AppCard(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+        child: Column(
+          children: [
+            for (var i = 0; i < 3; i++) ...[
+              if (i > 0) const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SkeletonShimmer.bar(progress, height: 14, width: 140),
+                          const SizedBox(height: 4),
+                          SkeletonShimmer.bar(progress, height: 10, width: 90),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    SkeletonShimmer.bar(progress, height: 12, width: 72),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

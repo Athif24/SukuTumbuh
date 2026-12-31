@@ -13,6 +13,7 @@ import 'features/auth/providers/auth_providers.dart';
 import 'features/reminders/providers/reminder_providers.dart';
 import 'features/transactions/providers/offline_sync_controller.dart';
 import 'firebase_options.dart';
+import 'shared/motion/app_motion.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -32,6 +33,9 @@ class SukuTumbuhApp extends ConsumerStatefulWidget {
 
 class _SukuTumbuhAppState extends ConsumerState<SukuTumbuhApp>
     with WidgetsBindingObserver {
+  ValueMotionSession _valueMotionSession = ValueMotionSession();
+  String? _valueMotionSessionUid;
+
   @override
   void initState() {
     super.initState();
@@ -79,23 +83,34 @@ class _SukuTumbuhAppState extends ConsumerState<SukuTumbuhApp>
 
   @override
   Widget build(BuildContext context) {
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: const SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.dark,
-        statusBarBrightness: Brightness.light,
-      ),
-      child: MaterialApp.router(
-        title: 'SukuTumbuh',
-        theme: AppTheme.light,
-        locale: const Locale('id'),
-        supportedLocales: const [Locale('id'), Locale('en')],
-        localizationsDelegates: const [
-          GlobalMaterialLocalizations.delegate,
-          GlobalWidgetsLocalizations.delegate,
-          GlobalCupertinoLocalizations.delegate,
-        ],
-        routerConfig: ref.watch(appRouterProvider),
+    final auth = ref.watch(authStateChangesProvider);
+    final uid =
+        auth.value?.uid ?? ref.read(authGatewayProvider).currentUser?.uid;
+    if (uid != _valueMotionSessionUid) {
+      _valueMotionSessionUid = uid;
+      _valueMotionSession = ValueMotionSession();
+    }
+
+    return ValueMotionSessionScope(
+      session: _valueMotionSession,
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: const SystemUiOverlayStyle(
+          statusBarColor: Colors.transparent,
+          statusBarIconBrightness: Brightness.dark,
+          statusBarBrightness: Brightness.light,
+        ),
+        child: MaterialApp.router(
+          title: 'SukuTumbuh',
+          theme: AppTheme.light,
+          locale: const Locale('id'),
+          supportedLocales: const [Locale('id'), Locale('en')],
+          localizationsDelegates: const [
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          routerConfig: ref.watch(appRouterProvider),
+        ),
       ),
     );
   }
