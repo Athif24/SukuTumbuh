@@ -61,7 +61,7 @@ class AuthRepository {
   }
 
   /// Urutan wajib hapus akun: reautentikasi -> DELETE /me ->
-  /// hapus akun Firebase. Tidak ada GET /me pada jalur ini.
+  /// bersihkan cache lokal -> hapus akun Firebase. Tidak ada GET /me pada jalur ini.
   Future<void> deleteAccount({
     required String email,
     required String password,
@@ -69,7 +69,15 @@ class AuthRepository {
     await _auth.reauthenticate(email: email, password: password);
     await _profileApi.deleteMe();
 
+    // DELETE /me sudah sukses: data di Neon terhapus. Bersihkan cache &
+    // antrean lokal sekarang juga agar tidak tertinggal meskipun penghapusan
+    // akun Firebase di bawah ini gagal.
     final user = _auth.currentUser;
+    final uid = user?.uid;
+    if (uid != null) {
+      await _offlineStore.clearAccount(uid);
+    }
+
     if (user == null) {
       throw AccountDeleteFailure(accountDeleteFailureMessage(null));
     }
@@ -84,9 +92,6 @@ class AuthRepository {
         'Silakan masuk kembali lalu coba hapus akun lagi dari layar Profil',
       );
     }
-
-    // Hapus cache & antrean milik akun ini hanya setelah akun benar-benar terhapus.
-    await _offlineStore.clearAccount(user.uid);
   }
 
   Future<void> signOut() => _auth.signOut();

@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { logger } from 'hono/logger';
+import { secureHeaders } from 'hono/secure-headers';
 
 import { type AppDb, type AppEnv, type TokenVerifier, verifyFirebaseIdToken } from './middleware/auth.js';
 import { errorHandler } from './middleware/error-handler.js';
@@ -30,10 +30,25 @@ const defaultGetDb = async (): Promise<AppDb> => (await import('./db/index.js'))
 const defaultGetSavingsBatchRunner = async (): Promise<SavingsBatchRunner> =>
   (await import('./db/index.js')).savingsBatchRunner;
 
+function safeLogPath(path: string): string {
+  const cleaned = path.replace(/[^A-Za-z0-9_./-]/g, '_');
+  return cleaned.length <= 128 ? cleaned : `${cleaned.slice(0, 128)}...`;
+}
+
 export function createApp(deps: AppDeps = {}) {
   const app = new Hono<AppEnv>();
 
-  app.use('*', logger());
+  app.use('*', secureHeaders());
+  // Logger minimal: method + pathname (tanpa query string) + status + durasi.
+  // Tidak mencatat header, body, token, atau email.
+  app.use('*', async (c, next) => {
+    const startedAt = Date.now();
+    await next();
+    const durationMs = Date.now() - startedAt;
+    console.info(
+      `[http] method=${c.req.method} path=${safeLogPath(c.req.path)} status=${c.res.status} durationMs=${durationMs}`,
+    );
+  });
   app.use('*', async (c, next) => {
     c.set('verifyToken', deps.verifyToken ?? verifyFirebaseIdToken);
     c.set('getDb', deps.getDb ?? defaultGetDb);
