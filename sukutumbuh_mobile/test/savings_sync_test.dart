@@ -5,6 +5,8 @@ import 'package:sukutumbuh_mobile/features/auth/data/auth_gateway.dart';
 import 'package:sukutumbuh_mobile/features/auth/providers/auth_providers.dart';
 import 'package:sukutumbuh_mobile/features/savings/models/queued_savings.dart';
 import 'package:sukutumbuh_mobile/features/savings/models/savings_entry.dart';
+import 'package:sukutumbuh_mobile/features/savings/models/savings_entry_page.dart';
+import 'package:sukutumbuh_mobile/features/transactions/models/offline_snapshot.dart';
 import 'package:sukutumbuh_mobile/features/savings/providers/savings_providers.dart';
 import 'package:sukutumbuh_mobile/features/savings/models/savings_target.dart';
 import 'package:sukutumbuh_mobile/features/transactions/models/queued_transaction.dart';
@@ -13,6 +15,8 @@ import 'package:sukutumbuh_mobile/features/transactions/providers/offline_sync_c
 import 'package:sukutumbuh_mobile/features/transactions/providers/transactions_providers.dart';
 
 import 'fakes.dart';
+
+final _refProvider = Provider<Ref>((ref) => ref);
 
 const String uidA = 'uid-A';
 
@@ -875,6 +879,50 @@ void main() {
       );
       expect(await h.store.readSavingsQueue(uidA), isEmpty);
       expect(h.api.targetsOf(uidA).single.name, 'Baru');
+    });
+  });
+
+  group('Snapshot tabungan per target', () {
+    test('saveSnapshotPart merge first-page per target, tidak menimpa target lain', () async {
+      await signIn();
+      final now = DateTime(2026, 12, 26, 10);
+      final t1 = SavingsTarget(id: 't1', name: 'Target 1', targetAmount: 100000, savedAmount: 10000, createdAt: now);
+      final t2 = SavingsTarget(id: 't2', name: 'Target 2', targetAmount: 200000, savedAmount: 20000, createdAt: now);
+      final page1 = SavingsEntryPage(
+        items: [SavingsEntry(id: 'e1', targetId: 't1', type: SavingsEntryType.deposit, amount: 10000, note: 'awal', date: '2026-12-26', createdAt: now)],
+        nextCursor: null,
+      );
+      final page2 = SavingsEntryPage(
+        items: [SavingsEntry(id: 'e2', targetId: 't2', type: SavingsEntryType.deposit, amount: 20000, note: 'awal', date: '2026-12-26', createdAt: now)],
+        nextCursor: null,
+      );
+
+      await h.store.saveSnapshot(
+        uidA,
+        OfflineSnapshot(
+          savingsTargets: [t1, t2],
+          savingsEntryFirstPages: {'t1': page1, 't2': page2},
+          cachedAt: now,
+        ),
+      );
+
+      final page2Updated = SavingsEntryPage(
+        items: [SavingsEntry(id: 'e2b', targetId: 't2', type: SavingsEntryType.deposit, amount: 30000, note: 'update', date: '2026-12-27', createdAt: now)],
+        nextCursor: 'next',
+      );
+
+      await saveSnapshotPart(
+        h.container.read(_refProvider),
+        uidA,
+        savingsEntryFirstPages: {'t2': page2Updated},
+      );
+
+      final snapshot = await h.store.readSnapshot(uidA);
+      expect(snapshot, isNotNull);
+      expect(snapshot!.savingsEntryFirstPages!.keys.toSet(), {'t1', 't2'});
+      expect(snapshot.savingsEntryFirstPages!['t1']!.items.single.id, 'e1');
+      expect(snapshot.savingsEntryFirstPages!['t2']!.items.single.id, 'e2b');
+      expect(snapshot.savingsTargets, hasLength(2));
     });
   });
 }
