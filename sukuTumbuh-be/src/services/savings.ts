@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+﻿import { randomUUID } from 'node:crypto';
 
 import { and, desc, eq, lt, or, sql } from 'drizzle-orm';
 import { HTTPException } from 'hono/http-exception';
@@ -149,6 +149,93 @@ export async function listTargets(db: AppDb, uid: string) {
 
   return {
     items: rows.map((row) => toTargetResponse(row, Number(row.savedAmount))),
+  };
+}
+
+function normalizeRows(result: unknown): Record<string, unknown>[] {
+  const r = result as { rows?: Record<string, unknown>[] } | Record<string, unknown>[];
+  if (Array.isArray(r)) return r;
+  if (Array.isArray(r.rows)) return r.rows;
+  return [];
+}
+
+function parseIdList(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map(String);
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function uuidArraySql(ids: string[]) {
+  if (ids.length === 0) return sql`ARRAY[]::uuid[]`;
+  return sql`ARRAY[${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)}]`;
+}
+
+export async function listTargetsResolved(
+  db: AppDb,
+  uid: string,
+  input: { entryIds: string[] },
+) {
+  const entryIds = uuidArraySql(input.entryIds);
+  const result = await db.execute(sql`
+    WITH
+    target_rows AS (
+      SELECT
+        t.id::text AS id,
+        t.name,
+        t.target_amount AS "targetAmount",
+        t.created_at AS "createdAt",
+        coalesce((
+          select sum(case when se.type = 'deposit' then se.amount else -se.amount end)
+          from savings_entries se
+          where se.target_id = t.id and se.user_id = t.user_id
+        ), 0)::bigint AS "savedAmount"
+      FROM savings_targets t
+      WHERE t.user_id = ${uid}
+      ORDER BY t.created_at DESC, t.id DESC
+    ),
+    applied_se AS (
+      SELECT id::text AS id
+      FROM savings_entries
+      WHERE user_id = ${uid} AND id = ANY(${entryIds})
+    )
+    SELECT
+      coalesce((
+        SELECT json_agg(json_build_object(
+          'id', tr.id,
+          'name', tr.name,
+          'targetAmount', tr."targetAmount",
+          'savedAmount', tr."savedAmount",
+          'createdAt', tr."createdAt"
+        ) ORDER BY tr."createdAt" DESC, tr.id DESC)
+        FROM target_rows tr
+      ), '[]'::json) AS items,
+      coalesce((SELECT json_agg(id ORDER BY id) FROM applied_se), '[]'::json) AS "appliedEntryIds"
+  `);
+
+  const row = normalizeRows(result)[0] ?? {};
+  const itemsRaw = row.items;
+  const items = (Array.isArray(itemsRaw)
+    ? itemsRaw
+    : typeof itemsRaw === 'string'
+      ? (JSON.parse(itemsRaw) as unknown[])
+      : []) as Array<Record<string, unknown>>;
+
+  return {
+    items: items.map((item) => ({
+      id: String(item.id),
+      name: String(item.name),
+      targetAmount: Number(item.targetAmount),
+      savedAmount: Number(item.savedAmount),
+      createdAt: toIsoString(item.createdAt as string | Date),
+    })),
+    appliedEntryIds: parseIdList(row.appliedEntryIds),
   };
 }
 
@@ -414,3 +501,4 @@ export async function deleteEntry(
     throw new ApiError(409, 'Insufficient savings balance', ERROR_CODES.INSUFFICIENT_SAVINGS);
   }
 }
+

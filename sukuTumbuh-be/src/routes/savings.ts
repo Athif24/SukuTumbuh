@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+﻿import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { z } from 'zod';
 
@@ -11,6 +11,7 @@ import {
   deleteTarget,
   listEntries,
   listTargets,
+  listTargetsResolved,
   updateTarget,
 } from '../services/savings.js';
 import {
@@ -18,6 +19,7 @@ import {
   createTargetSchema,
   listEntriesQuerySchema,
   savingsIdSchema,
+  savingsResolveSchema,
   updateTargetSchema,
 } from '../validators/savings.js';
 
@@ -49,6 +51,14 @@ savingsRoute.get('/targets', async (c) => {
   const db = await c.get('getDb')();
   const uid = c.get('firebaseUid');
   return c.json(await listTargets(db, uid));
+});
+
+savingsRoute.post('/targets/resolve', async (c) => {
+  const body = parseOrThrow(savingsResolveSchema, await parseJsonBody(c), 'Invalid resolve request');
+
+  const db = await c.get('getDb')();
+  const uid = c.get('firebaseUid');
+  return c.json(await listTargetsResolved(db, uid, body));
 });
 
 savingsRoute.post('/targets', async (c) => {

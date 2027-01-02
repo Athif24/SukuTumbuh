@@ -1,10 +1,11 @@
-import { HTTPException } from 'hono/http-exception';
+﻿import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
 
 import { MAX_TRANSACTION_AMOUNT } from '../db/schema.js';
 
 export const DEFAULT_TRANSACTION_LIMIT = 20;
 export const MAX_TRANSACTION_LIMIT = 100;
+export const MAX_SUMMARY_CANDIDATE_IDS = 500;
 const MIN_DATE = '1900-01-01';
 const MAX_DATE = '2100-12-31';
 const MIN_MONTH = '1900-01';
@@ -130,6 +131,15 @@ export const statisticsQuerySchema = z
   .strict();
 
 export type StatisticsQuery = z.infer<typeof statisticsQuerySchema>;
+
+export const summaryResolveSchema = z
+  .object({
+    transactionIds: z.array(transactionIdSchema).max(MAX_SUMMARY_CANDIDATE_IDS).default([]),
+    savingsEntryIds: z.array(transactionIdSchema).max(MAX_SUMMARY_CANDIDATE_IDS).default([]),
+  })
+  .strict();
+
+export type SummaryResolveInput = z.infer<typeof summaryResolveSchema>;
 
 export const cursorSchema = z.object({
   date: dateSchema,

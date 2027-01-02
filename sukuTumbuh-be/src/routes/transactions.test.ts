@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict';
+﻿import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -128,7 +128,7 @@ after(async () => {
   await testDb.client.close();
 });
 
-describe('transactions — auth (401)', () => {
+describe('transactions â€” auth (401)', () => {
   it('semua endpoint menolak tanpa Authorization', async () => {
     const app = createTestApp(testDb.db);
     const id = '00000000-0000-4000-8000-000000000001';
@@ -163,7 +163,7 @@ describe('transactions — auth (401)', () => {
   });
 });
 
-describe('transactions — validasi (400)', () => {
+describe('transactions â€” validasi (400)', () => {
   it('POST menolak JSON rusak dan field tidak valid', async () => {
     const app = createTestApp(testDb.db);
 
@@ -227,7 +227,7 @@ describe('transactions — validasi (400)', () => {
   });
 });
 
-describe('transactions — CRUD & auto-ensure user', () => {
+describe('transactions â€” CRUD & auto-ensure user', () => {
   it('POST membuat baris users otomatis, lalu GET/PATCH/DELETE bekerja', async () => {
     const { db, client } = await createTestDb();
     const app = createTestApp(db);
@@ -280,7 +280,7 @@ describe('transactions — CRUD & auto-ensure user', () => {
   });
 });
 
-describe('transactions — isolasi antar user', () => {
+describe('transactions â€” isolasi antar user', () => {
   it('user lain tidak bisa melihat/mengubah/menghapus dan tidak ikut summary', async () => {
     const { db, client } = await createTestDb();
     const app = createTestApp(db);
@@ -310,7 +310,7 @@ describe('transactions — isolasi antar user', () => {
   });
 });
 
-describe('transactions — pagination stabil', () => {
+describe('transactions â€” pagination stabil', () => {
   it('urut date DESC, created_at DESC, id DESC tanpa duplikat/lewat', async () => {
     const { db, client } = await createTestDb();
     const app = createTestApp(db);
@@ -379,7 +379,7 @@ describe('transactions — pagination stabil', () => {
   });
 });
 
-describe('transactions — summary', () => {
+describe('transactions â€” summary', () => {
   it('menghitung totalIncome, totalExpense, balance dengan benar', async () => {
     const { db, client } = await createTestDb();
     const app = createTestApp(db);
@@ -407,7 +407,7 @@ describe('transactions — summary', () => {
   });
 });
 
-describe('transactions — cascade DELETE /me', () => {
+describe('transactions â€” cascade DELETE /me', () => {
   it('DELETE /me menghapus transaksi user tersebut, transaksi user lain tetap ada', async () => {
     const { db, client } = await createTestDb();
     const app = createTestApp(db);
@@ -441,7 +441,7 @@ describe('transactions — cascade DELETE /me', () => {
   });
 });
 
-describe('transactions — idempotensi POST (id dari client)', () => {
+describe('transactions â€” idempotensi POST (id dari client)', () => {
   const IDEMPOTENCY_ID = '11111111-1111-4111-8111-111111111111';
 
   function createConcurrentApp(db: AppDb) {
@@ -958,3 +958,95 @@ describe('transactions -- statistics', () => {
     await client.close();
   });
 });
+
+describe('transactions - summary resolve (appliedIds)', () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const sample = { type: 'income' as const, amount: 100000, description: 'Gaji', date: today };
+
+  it('GET /transactions/summary lama tetap tidak berubah (tanpa appliedIds)', async () => {
+    const { db, client } = await createTestDb();
+    const app = createTestApp(db);
+    await post(app, TOKEN_A, { ...sample, amount: 50000 });
+    const res = await app.request('/transactions/summary', { headers: headers(TOKEN_A) });
+    assert.equal(res.status, 200);
+    const body = await asJson<Record<string, unknown>>(res);
+    assert.deepEqual(body, { totalIncome: 50000, totalExpense: 0, totalSavings: 0, balance: 50000 });
+    assert.equal('appliedTransactionIds' in body, false);
+    assert.equal('appliedSavingsEntryIds' in body, false);
+    await client.close();
+  });
+
+  it('POST /transactions/summary: id ada, id tidak ada, id milik user lain, array kosong, angka konsisten dengan appliedIds', async () => {
+    const { db, client } = await createTestDb();
+    const app = createTestApp(db);
+
+    const idA1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
+    const idA2 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2';
+    const idB1 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1';
+    const missing = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1';
+
+    await post(app, TOKEN_A, { ...sample, id: idA1, type: 'income', amount: 100000 });
+    await post(app, TOKEN_A, { ...sample, id: idA2, type: 'expense', amount: 30000 });
+    await post(app, TOKEN_B, { ...sample, id: idB1, type: 'income', amount: 777000 });
+
+    // array kosong
+    const emptyRes = await app.request('/transactions/summary', {
+      method: 'POST',
+      headers: { ...headers(TOKEN_A), 'content-type': 'application/json' },
+      body: JSON.stringify({ transactionIds: [], savingsEntryIds: [] }),
+    });
+    assert.equal(emptyRes.status, 200);
+    const empty = await asJson<SummaryResponse & { appliedTransactionIds: string[]; appliedSavingsEntryIds: string[] }>(emptyRes);
+    assert.deepEqual(empty.totalIncome, 100000);
+    assert.deepEqual(empty.totalExpense, 30000);
+    assert.deepEqual(empty.totalSavings, 0);
+    assert.deepEqual(empty.balance, 70000);
+    assert.deepEqual(empty.appliedTransactionIds, []);
+    assert.deepEqual(empty.appliedSavingsEntryIds, []);
+
+    // mix: ada (milik sendiri), tidak ada, milik user lain
+    const res = await app.request('/transactions/summary', {
+      method: 'POST',
+      headers: { ...headers(TOKEN_A), 'content-type': 'application/json' },
+      body: JSON.stringify({ transactionIds: [idA1, missing, idB1, idA2], savingsEntryIds: [missing] }),
+    });
+    assert.equal(res.status, 200);
+    const body = await asJson<SummaryResponse & { appliedTransactionIds: string[]; appliedSavingsEntryIds: string[] }>(res);
+    // angka adalah total DB aktual user A (sudah include idA1/idA2); idB1 milik user lain tidak bocor
+    assert.deepEqual(body.totalIncome, 100000);
+    assert.deepEqual(body.totalExpense, 30000);
+    assert.deepEqual(body.totalSavings, 0);
+    assert.deepEqual(body.balance, 70000);
+    // appliedIds hanya milik uid login yang memang ada
+    assert.deepEqual(body.appliedTransactionIds, [idA1, idA2].sort());
+    assert.deepEqual(body.appliedSavingsEntryIds, []);
+    // konsistensi: angka = nilai yang sama dengan GET summary (sumber yang sama)
+    const getRes = await asJson<SummaryResponse>(await app.request('/transactions/summary', { headers: headers(TOKEN_A) }));
+    assert.deepEqual(
+      { totalIncome: body.totalIncome, totalExpense: body.totalExpense, totalSavings: body.totalSavings, balance: body.balance },
+      getRes,
+    );
+
+    await client.close();
+  });
+
+  it('POST /transactions/summary: lebih dari 500 id -> 400', async () => {
+    const { db, client } = await createTestDb();
+    const app = createTestApp(db);
+        const tooMany = Array.from({ length: 501 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
+    const res = await app.request('/transactions/summary', {
+      method: 'POST',
+      headers: { ...headers(TOKEN_A), 'content-type': 'application/json' },
+      body: JSON.stringify({ transactionIds: tooMany, savingsEntryIds: [] }),
+    });
+    assert.equal(res.status, 400);
+    const res2 = await app.request('/transactions/summary', {
+      method: 'POST',
+      headers: { ...headers(TOKEN_A), 'content-type': 'application/json' },
+      body: JSON.stringify({ transactionIds: [], savingsEntryIds: tooMany }),
+    });
+    assert.equal(res2.status, 400);
+    await client.close();
+  });
+});
+

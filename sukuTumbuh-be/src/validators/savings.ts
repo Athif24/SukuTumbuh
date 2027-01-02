@@ -1,4 +1,4 @@
-import { z } from 'zod';
+﻿import { z } from 'zod';
 
 import { MAX_SAVINGS_AMOUNT } from '../db/schema.js';
 import {
@@ -7,7 +7,9 @@ import {
   decodeCursor,
   DEFAULT_TRANSACTION_LIMIT,
   encodeCursor,
+  MAX_SUMMARY_CANDIDATE_IDS,
   MAX_TRANSACTION_LIMIT,
+  transactionIdSchema,
 } from './transactions.js';
 
 export const savingsIdSchema = z.uuid();
@@ -54,6 +56,14 @@ export const listEntriesQuerySchema = z.object({
   cursor: z.string().optional(),
 });
 
+export const savingsResolveSchema = z
+  .object({
+    entryIds: z.array(savingsIdSchema).max(MAX_SUMMARY_CANDIDATE_IDS).default([]),
+  })
+  .strict();
+
+export type SavingsResolveInput = z.infer<typeof savingsResolveSchema>;
+
 export type SavingsCursor = z.infer<typeof cursorSchema>;
 
-export { decodeCursor, encodeCursor };
+export { decodeCursor, encodeCursor, MAX_SUMMARY_CANDIDATE_IDS, transactionIdSchema };

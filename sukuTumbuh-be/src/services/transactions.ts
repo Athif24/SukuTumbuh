@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, lte, lt, or, sql } from 'drizzle-orm';
+﻿import { and, desc, eq, gte, lte, lt, or, sql } from 'drizzle-orm';
 import { HTTPException } from 'hono/http-exception';
 
 import { savingsEntries, transactions, users } from '../db/schema.js';
@@ -12,6 +12,7 @@ import {
   monthStart,
   shiftMonth,
   type StatisticsQuery,
+  type SummaryResolveInput,
   type TransactionCursor,
   type TransactionType,
   weekDivisorForMonth,
@@ -153,6 +154,26 @@ export async function listTransactions(
   };
 }
 
+function normalizeRows(result: unknown): Record<string, unknown>[] {
+  const r = result as { rows?: Record<string, unknown>[] } | Record<string, unknown>[];
+  if (Array.isArray(r)) return r;
+  if (Array.isArray(r.rows)) return r.rows;
+  return [];
+}
+
+function parseIdList(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map(String);
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
 export async function getTransactionsSummary(db: AppDb, uid: string) {
   const [row] = await db
     .select({
@@ -175,6 +196,64 @@ export async function getTransactionsSummary(db: AppDb, uid: string) {
     totalExpense,
     totalSavings,
     balance: totalIncome - totalExpense - totalSavings,
+  };
+}
+
+function uuidArraySql(ids: string[]) {
+  if (ids.length === 0) return sql`ARRAY[]::uuid[]`;
+  return sql`ARRAY[${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)}]`;
+}
+
+export async function getTransactionsSummaryResolved(
+  db: AppDb,
+  uid: string,
+  input: SummaryResolveInput,
+) {
+  const txIds = uuidArraySql(input.transactionIds);
+  const seIds = uuidArraySql(input.savingsEntryIds);
+  const result = await db.execute(sql`
+    WITH
+    tx_totals AS (
+      SELECT
+        coalesce(sum(case when type = 'income' then amount else 0 end), 0)::bigint AS total_income,
+        coalesce(sum(case when type = 'expense' then amount else 0 end), 0)::bigint AS total_expense
+      FROM transactions
+      WHERE user_id = ${uid}
+    ),
+    sav_total AS (
+      SELECT coalesce(sum(case when type = 'deposit' then amount else -amount end), 0)::bigint AS total_savings
+      FROM savings_entries
+      WHERE user_id = ${uid}
+    ),
+    applied_tx AS (
+      SELECT id::text AS id
+      FROM transactions
+      WHERE user_id = ${uid} AND id = ANY(${txIds})
+    ),
+    applied_se AS (
+      SELECT id::text AS id
+      FROM savings_entries
+      WHERE user_id = ${uid} AND id = ANY(${seIds})
+    )
+    SELECT
+      (SELECT total_income FROM tx_totals) AS "totalIncome",
+      (SELECT total_expense FROM tx_totals) AS "totalExpense",
+      (SELECT total_savings FROM sav_total) AS "totalSavings",
+      coalesce((SELECT json_agg(id ORDER BY id) FROM applied_tx), '[]'::json) AS "appliedTransactionIds",
+      coalesce((SELECT json_agg(id ORDER BY id) FROM applied_se), '[]'::json) AS "appliedSavingsEntryIds"
+  `);
+
+  const row = normalizeRows(result)[0] ?? {};
+  const totalIncome = Number(row.totalIncome ?? 0);
+  const totalExpense = Number(row.totalExpense ?? 0);
+  const totalSavings = Number(row.totalSavings ?? 0);
+  return {
+    totalIncome,
+    totalExpense,
+    totalSavings,
+    balance: totalIncome - totalExpense - totalSavings,
+    appliedTransactionIds: parseIdList(row.appliedTransactionIds),
+    appliedSavingsEntryIds: parseIdList(row.appliedSavingsEntryIds),
   };
 }
 

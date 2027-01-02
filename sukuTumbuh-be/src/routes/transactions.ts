@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+﻿import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { z } from 'zod';
 
@@ -9,6 +9,7 @@ import {
   deleteTransaction,
   getTransactionsStatistics,
   getTransactionsSummary,
+  getTransactionsSummaryResolved,
   listTransactions,
   updateTransaction,
 } from '../services/transactions.js';
@@ -16,6 +17,7 @@ import {
   createTransactionSchema,
   listTransactionsQuerySchema,
   statisticsQuerySchema,
+  summaryResolveSchema,
   transactionIdSchema,
   updateTransactionSchema,
 } from '../validators/transactions.js';
@@ -63,6 +65,18 @@ transactionsRoute.get('/summary', async (c) => {
   const db = await c.get('getDb')();
   const uid = c.get('firebaseUid');
   return c.json(await getTransactionsSummary(db, uid));
+});
+
+transactionsRoute.post('/summary', async (c) => {
+  const body = parseOrThrow(
+    summaryResolveSchema,
+    await parseJsonBody(c),
+    'Invalid summary resolve request',
+  );
+
+  const db = await c.get('getDb')();
+  const uid = c.get('firebaseUid');
+  return c.json(await getTransactionsSummaryResolved(db, uid, body));
 });
 
 transactionsRoute.get('/statistics', async (c) => {

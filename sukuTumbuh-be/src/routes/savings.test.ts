@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict';
+﻿import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -182,7 +182,7 @@ async function createTargetAndDeposit(
   return { target, deposit };
 }
 
-describe('savings — auth (401)', () => {
+describe('savings â€” auth (401)', () => {
   it('semua endpoint menolak tanpa / dengan token invalid', async () => {
     const { client, db, runner } = await createTestDb();
     const app = createTestApp(db, runner);
@@ -208,7 +208,7 @@ describe('savings — auth (401)', () => {
   });
 });
 
-describe('savings — validasi (400)', () => {
+describe('savings â€” validasi (400)', () => {
   it('POST target/entry menolak body tidak valid', async () => {
     const { client, db, runner } = await createTestDb();
     const app = createTestApp(db, runner);
@@ -279,7 +279,7 @@ describe('savings — validasi (400)', () => {
   });
 });
 
-describe('savings — CRUD, savedAmount & summary', () => {
+describe('savings â€” CRUD, savedAmount & summary', () => {
   it('POST/GET/PATCH/DELETE target, entri, dan summary terintegrasi', async () => {
     const { client, db, runner } = await createTestDb();
     const app = createTestApp(db, runner);
@@ -351,7 +351,7 @@ describe('savings — CRUD, savedAmount & summary', () => {
   });
 });
 
-describe('savings — isolasi antar user', () => {
+describe('savings â€” isolasi antar user', () => {
   it('user lain tidak bisa melihat/mengubah/menghapus target & entri', async () => {
     const { client, db, runner } = await createTestDb();
     const app = createTestApp(db, runner);
@@ -390,7 +390,7 @@ describe('savings — isolasi antar user', () => {
   });
 });
 
-describe('savings — idempotensi POST (id UUID dari client)', () => {
+describe('savings â€” idempotensi POST (id UUID dari client)', () => {
   it('target: 201 baru, 200 replay (body diabaikan), 409 ID_CONFLICT milik user lain', async () => {
     const { client, db, runner } = await createTestDb();
     const app = createTestApp(db, runner);
@@ -492,7 +492,7 @@ describe('savings — idempotensi POST (id UUID dari client)', () => {
   });
 });
 
-describe('savings — guard savedAmount & konkurensi', () => {
+describe('savings â€” guard savedAmount & konkurensi', () => {
   it('tarik melebihi savedAmount -> 409 INSUFFICIENT_SAVINGS; setoran boleh lewat target', async () => {
     const { client, db, runner } = await createTestDb();
     const app = createTestApp(db, runner);
@@ -665,7 +665,7 @@ describe('savings — guard savedAmount & konkurensi', () => {
   });
 });
 
-describe('savings — paginasi cursor', () => {
+describe('savings â€” paginasi cursor', () => {
   it('urut date DESC, created_at DESC, id DESC tanpa duplikat/lewat', async () => {
     const { client, db, runner } = await createTestDb();
     const app = createTestApp(db, runner);
@@ -711,3 +711,84 @@ describe('savings — paginasi cursor', () => {
     await client.close();
   });
 });
+
+describe('savings - targets resolve (appliedIds)', () => {
+  const today = new Date().toISOString().slice(0, 10);
+
+  it('GET /savings/targets lama tetap tidak berubah (tanpa appliedEntryIds)', async () => {
+    const { db, client, runner } = await createTestDb();
+    const app = createTestApp(db, runner);
+    const t = await postTarget(app, TOKEN_A, { name: 'A', targetAmount: 1000 });
+    const target = await asJson<TargetDto>(t);
+    await postEntry(app, TOKEN_A, target.id, { type: 'deposit', amount: 200, note: 'x', date: today });
+    const res = await app.request('/savings/targets', { headers: headers(TOKEN_A) });
+    assert.equal(res.status, 200);
+    const body = await asJson<{ items: Array<Record<string, unknown>> }>(res);
+    assert.equal(body.items.length, 1);
+    assert.equal('appliedEntryIds' in body, false);
+    assert.deepEqual(body.items[0].savedAmount, 200);
+    await client.close();
+  });
+
+  it('POST /savings/targets/resolve: id ada, tidak ada, milik user lain, array kosong, angka konsisten dengan appliedIds', async () => {
+    const { db, client, runner } = await createTestDb();
+    const app = createTestApp(db, runner);
+
+    const targetA = await asJson<TargetDto>(await postTarget(app, TOKEN_A, { name: 'A', targetAmount: 100000 }));
+    const targetB = await asJson<TargetDto>(await postTarget(app, TOKEN_B, { name: 'B', targetAmount: 100000 }));
+
+    const entryA1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
+    const entryA2 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2';
+    const entryB1 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1';
+    const missing = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1';
+
+    await postEntry(app, TOKEN_A, targetA.id, { id: entryA1, type: 'deposit', amount: 50000, note: '', date: today });
+    await postEntry(app, TOKEN_A, targetA.id, { id: entryA2, type: 'withdraw', amount: 10000, note: '', date: today });
+    await postEntry(app, TOKEN_B, targetB.id, { id: entryB1, type: 'deposit', amount: 99999, note: '', date: today });
+
+    // array kosong
+    const emptyRes = await app.request('/savings/targets/resolve', {
+      method: 'POST',
+      headers: { ...headers(TOKEN_A), 'content-type': 'application/json' },
+      body: JSON.stringify({ entryIds: [] }),
+    });
+    assert.equal(emptyRes.status, 200);
+    const empty = await asJson<{ items: TargetDto[]; appliedEntryIds: string[] }>(emptyRes);
+    assert.deepEqual(empty.appliedEntryIds, []);
+    assert.equal(empty.items[0].savedAmount, 40000);
+
+    // mix ids
+    const res = await app.request('/savings/targets/resolve', {
+      method: 'POST',
+      headers: { ...headers(TOKEN_A), 'content-type': 'application/json' },
+      body: JSON.stringify({ entryIds: [entryA1, missing, entryB1, entryA2] }),
+    });
+    assert.equal(res.status, 200);
+    const body = await asJson<{ items: TargetDto[]; appliedEntryIds: string[] }>(res);
+    // angka target konsisten (savedAmount aktual DB user A)
+    assert.equal(body.items.length, 1);
+    assert.equal(body.items[0].id, targetA.id);
+    assert.equal(body.items[0].savedAmount, 40000);
+    // applied hanya milik uid login yang ada
+    assert.deepEqual(body.appliedEntryIds, [entryA1, entryA2].sort());
+    // konsistensi dengan GET lama
+    const getRes = await asJson<TargetsResponse>(await app.request('/savings/targets', { headers: headers(TOKEN_A) }));
+    assert.deepEqual(body.items, getRes.items);
+
+    await client.close();
+  });
+
+  it('POST /savings/targets/resolve: lebih dari 500 id -> 400', async () => {
+    const { db, client, runner } = await createTestDb();
+    const app = createTestApp(db, runner);
+        const tooMany = Array.from({ length: 501 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
+    const res = await app.request('/savings/targets/resolve', {
+      method: 'POST',
+      headers: { ...headers(TOKEN_A), 'content-type': 'application/json' },
+      body: JSON.stringify({ entryIds: tooMany }),
+    });
+    assert.equal(res.status, 400);
+    await client.close();
+  });
+});
+
