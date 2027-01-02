@@ -211,6 +211,13 @@ Future<void> saveSnapshotPart(
   final now = DateTime.now();
   await ref.read(offlineStoreProvider).transaction((txn) async {
     final current = await txn.readSnapshot(uid);
+    final mergedSavingsEntryFirstPages = savingsEntryFirstPages == null
+        ? current?.savingsEntryFirstPages
+        : <String, SavingsEntryPage>{
+            ...?current?.savingsEntryFirstPages,
+            ...savingsEntryFirstPages,
+          };
+
     await txn.saveSnapshot(
       uid,
       OfflineSnapshot(
@@ -218,8 +225,7 @@ Future<void> saveSnapshotPart(
         recent: recent ?? current?.recent,
         historyFirstPage: historyFirstPage ?? current?.historyFirstPage,
         savingsTargets: savingsTargets ?? current?.savingsTargets,
-        savingsEntryFirstPages:
-            savingsEntryFirstPages ?? current?.savingsEntryFirstPages,
+        savingsEntryFirstPages: mergedSavingsEntryFirstPages,
         cachedAt: now,
       ),
     );
