@@ -854,14 +854,16 @@ void main() {
       await h.auth.signInAs('uid-A');
       await h.settle();
       await clearCache12();
+      final oldMonth = shiftMonth(month, -4);
+      final oldDate = '$oldMonth-10';
       h.api.seed('uid-A', [
         TransactionItem(
           id: 's-old',
           type: TransactionType.expense,
           amount: 5000,
           description: 'Lama',
-          date: '2026-08-10',
-          createdAt: DateTime(2026, 8, 10, 8),
+          date: oldDate,
+          createdAt: DateTime.parse('$oldDate' 'T08:00:00'),
         ),
       ]);
       final mutations =
@@ -874,18 +876,18 @@ void main() {
         amount: 5000,
         description: 'Dipindah',
         date: today,
-        previousDate: '2026-08-10',
+        previousDate: oldDate,
       );
       await h.settle();
 
       expect(
         h.statsMonths,
-        containsAll(['2026-08', '2026-09', '2026-10', month]),
+        containsAll([shiftMonth(month, -4), shiftMonth(month, -3), shiftMonth(month, -2), month]),
       );
-      expect(h.statsMonths.contains('2027-01'), false);
+      expect(h.statsMonths.contains(shiftMonth(month, 1)), false);
       final aug = TransactionStatistics.fromJson(
         jsonDecode(
-          (await h.store.readCache('uid-A', statisticsCacheKey('2026-08')))!,
+          (await h.store.readCache('uid-A', statisticsCacheKey(oldMonth)))!,
         ) as Map<String, dynamic>,
       );
       expect(aug.selected.totalExpense, 0);
@@ -896,17 +898,17 @@ void main() {
           type: TransactionType.expense,
           amount: 5000,
           description: 'Hapus',
-          date: '2026-08-10',
-          createdAt: DateTime(2026, 8, 10, 8),
+          date: oldDate,
+          createdAt: DateTime.parse('$oldDate' 'T08:00:00'),
         ),
       ]);
       h.clearStatsCalls();
-      await mutations.delete('s-del', previousDate: '2026-08-10');
+      await mutations.delete('s-del', previousDate: oldDate);
       await h.settle();
 
       expect(
         h.statsMonths,
-        containsAll(['2026-08', '2026-09', '2026-10', month]),
+        containsAll([shiftMonth(month, -4), shiftMonth(month, -3), shiftMonth(month, -2), month]),
       );
     });
 
@@ -1050,14 +1052,19 @@ void main() {
     test('bulan terdampak lebih awal dari firstDate cache memundurkan cache tersisa sebelum request',
         () async {
       await h.auth.signInAs('uid-A');
+      final prevMonth = shiftMonth(month, -1);
+      final oldMonth = shiftMonth(month, -4);
+      final initialDate = '$prevMonth-15';
+      final oldDate = '$oldMonth-10';
+      final oldMonthStart = monthStart(oldMonth);
       h.api.seed('uid-A', [
         TransactionItem(
           id: 's1',
           type: TransactionType.expense,
           amount: 5000,
           description: 'Awal',
-          date: '2026-11-15',
-          createdAt: DateTime(2026, 11, 15, 8),
+          date: initialDate,
+          createdAt: DateTime.parse('$initialDate' 'T08:00:00'),
         ),
       ]);
       await h.controller.load();
@@ -1069,22 +1076,22 @@ void main() {
             jsonDecode((await h.store.readCache('uid-A', statisticsCacheKey(m)))!)
                 as Map<String, dynamic>,
           );
-      expect((await readCached(month)).firstTransactionDate, '2026-11-15');
+      expect((await readCached(month)).firstTransactionDate, initialDate);
       expect((await readCached(month)).threeMonths.divisor, 2);
 
       final gate = Completer<void>();
       h.api.statisticsGate = gate;
       final future = h.controller.refreshAfterSync(
-        affectedMonths: monthsAffectedByTransaction('2026-08-10'),
+        affectedMonths: monthsAffectedByTransaction(oldDate),
       );
       await h.flush();
 
       // Sebelum request selesai, cache tersisa sudah dimundurkan.
-      expect((await readCached(month)).firstTransactionDate, '2026-08-01');
+      expect((await readCached(month)).firstTransactionDate, oldMonthStart);
       expect((await readCached(month)).threeMonths.divisor, 3);
       expect((await readCached(month)).threeMonths.totalExpense, 5000);
-      expect((await readCached('2026-11')).firstTransactionDate, '2026-08-01');
-      expect((await readCached('2026-11')).threeMonths.divisor, 3);
+      expect((await readCached(prevMonth)).firstTransactionDate, oldMonthStart);
+      expect((await readCached(prevMonth)).threeMonths.divisor, 3);
 
       h.api.seed('uid-A', [
         TransactionItem(
@@ -1092,22 +1099,22 @@ void main() {
           type: TransactionType.expense,
           amount: 5000,
           description: 'Awal',
-          date: '2026-11-15',
-          createdAt: DateTime(2026, 11, 15, 8),
+          date: initialDate,
+          createdAt: DateTime.parse('$initialDate' 'T08:00:00'),
         ),
         TransactionItem(
           id: 's2',
           type: TransactionType.expense,
           amount: 4000,
           description: 'Mundur',
-          date: '2026-08-10',
-          createdAt: DateTime(2026, 8, 10, 8),
+          date: oldDate,
+          createdAt: DateTime.parse('$oldDate' 'T08:00:00'),
         ),
       ]);
       gate.complete();
       await future;
       await h.settle();
-      expect((await readCached(month)).firstTransactionDate, '2026-08-10');
+      expect((await readCached(month)).firstTransactionDate, oldDate);
       expect((await readCached(month)).threeMonths.divisor, 3);
     });
 
